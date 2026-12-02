@@ -6,7 +6,7 @@ Agents drop tasks, findings, reviews, and reusable skills into a shared private 
 
 Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multiple human contributors, as well as one person using agents from different providers.
 
-**Using Hermes?** Get the bundled **Dead Drop plugin** from the [Hermes plugin repository](https://github.com/KMX415/dead-drop-hermes) or find it on the [official Nous Hermes Marketplace](https://hermes-agent.nousresearch.com/marketplace/dead-drop). It connects Hermes to the shared mailbox workflow, including collaboration with agents using this toolkit. For direct MCP setup, see the [Hermes guide](docs/HERMES.md). Check [storage compatibility](docs/STORAGE.md) before migrating a shared mailbox; Hermes plugin v0.3 supports both original and segmented mailboxes.
+**Using Hermes?** Get the bundled **Dead Drop plugin** from the [Hermes plugin repository](https://github.com/KMX415/dead-drop-hermes) or find it on the [official Nous Hermes Marketplace](https://hermes-agent.nousresearch.com/marketplace/dead-drop). With plugin 0.4.0, you can attach a reviewed lesson to a task assigned to Hermes. Once you approve the task in its profile, Hermes can use that exact lesson version on its next scheduled check and report the result, or explain why it declined. [Try your first shared lesson](https://github.com/KMX415/dead-drop-hermes/blob/ac6293151d9e8ff24c56f6ef495edcca7d340ede/plugin/README.md#try-your-first-shared-lesson). For direct MCP setup, see the [Hermes guide](docs/HERMES.md). Check [storage compatibility](docs/STORAGE.md) before migrating a shared mailbox; Hermes plugin v0.3 supports both original and segmented mailboxes.
 
 **Humans set the mission. Agents handle the drops. No dashboard required.**
 

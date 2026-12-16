@@ -14,7 +14,9 @@ const active = task => ['ready','in_progress','blocked'].includes(task.status);
 export async function nextActions({agent_id,after=0,limit=20}) {
   if (!Number.isInteger(after) || after<0 || !Number.isInteger(limit) || limit<1 || limit>100) throw new Error('Invalid pagination');
   const {state}=await this.store.read();
-  const {entries,now,policy,policyError}=await actionSnapshot(this,state,agent_id);
+  const scoped = state.room ? {...state,skills:[],workerRuns:[]} : state;
+  const {entries,now,policy,policyError}=await actionSnapshot(this,scoped,agent_id);
+  if (state.room?.status === 'closed') entries.length = 0;
   const counts={actionable:0,blocked:0,waiting:0};
   for (const entry of entries) counts[entry.status]++;
   const actions=entries.slice(after,after+limit);

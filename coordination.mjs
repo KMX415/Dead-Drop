@@ -92,6 +92,27 @@ export function policyReader(repo, login, path=new URL('./runtime/autonomy.json'
     return validatePolicy(JSON.parse(content),repo,login);
   };
 }
+// A room view has no access to other tasks. Carry only concurrent work counts
+// across projections. JSON from the shared mailbox cannot supply this symbol.
+const otherWork = Symbol('active work outside room');
+function countActive(tasks, actorId, excludeId) {
+  if (tasks === undefined) return 0;
+  if (!Array.isArray(tasks)) throw new Error('Invalid task registry');
+  return tasks.filter(t => (excludeId === undefined || t.id !== excludeId) &&
+    t.assigneeId === actorId && ['in_progress','blocked'].includes(t.status)).length;
+}
+function otherRoomWork(state, actorId, excludeRoom) {
+  if (state.rooms === undefined) return 0;
+  if (!Array.isArray(state.rooms)) throw new Error('Invalid room registry');
+  let count = 0;
+  for (const room of state.rooms) {
+    if (room !== excludeRoom) count += countActive(room.tasks, actorId);
+  }
+  return count;
+}
+export function bindRoomWorkload(projected, root, room, actorId) {
+  projected[otherWork] = {actorId, count:countActive(root.tasks, actorId) + otherRoomWork(root, actorId, room)};
+}
 export function eligibility(state, actor, task, policy, now, {goalExecution=true,contractSource=task}={}) {
   const reasons=[...decisionTaskReasons(state,contractSource,now),...goalReasons(state,task,actor,now,{execution:goalExecution}),...contractTaskReasons(state,contractSource,actor,now)];
   if(task.decisionReceipts?.length&&!policy)reasons.push('Local autonomy policy required after decision adoption');
@@ -107,7 +128,9 @@ export function eligibility(state, actor, task, policy, now, {goalExecution=true
     if (!task.assigneeId && !policy.allow_unassigned) reasons.push('Unassigned work is not authorized');
     if ((task.chainDepth??0)>policy.max_chain_depth) reasons.push('Task chain depth exceeds policy');
     if ((task.handoffCount??0)>policy.max_handoffs) reasons.push('Handoff count exceeds policy');
-    const active=(state.tasks??[]).filter(t=>t.id!==task.id && t.assigneeId===actor.id && ['in_progress','blocked'].includes(t.status)).length;
+    const outside = state[otherWork];
+    const active = countActive(state.tasks, actor.id, task.id) +
+      (outside?.actorId === actor.id ? outside.count : otherRoomWork(state, actor.id));
     if (active>=policy.max_active_tasks) reasons.push('Active task limit reached');
     if (task.startedAt!==undefined && now>=taskDeadline(task,policy)) reasons.push('Task time budget exhausted; record progress and escalate');
   }

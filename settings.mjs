@@ -82,6 +82,7 @@ function display(report) {
     '  kinds: ' + native.kinds.join(', ') + ', automatic question replies: ' + (native.reply ? 'on' : 'off'),
     '  turn limit: ' + native.maxTurns + ', timeout: ' + native.timeoutSeconds + 's per turn',
     'Check active native wake and remaining budget: node wake.mjs status',
+    'Check separate room authorizations and limits: node wake.mjs status --rooms',
     'Other host wake-ups: inspect the schedule in each agent host.',
     'Choose settings for your use case: docs/OPERATOR-SETTINGS.md',
   ];

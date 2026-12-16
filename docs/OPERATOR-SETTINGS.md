@@ -11,6 +11,7 @@ Run `npm run settings` in each worker's toolkit checkout. It works before setup,
 | Less noise or slower wake-ups | Adjust the existing schedule and notification instructions on each participating host. A worker lease records how long a run can hold work. Wake frequency is configured in the host. | [Activation and notifications](ACTIVATION-NEXT-ACTIONS.md) |
 | Faster notice of new work | Start the optional local listener. Set the polling preset or active and idle intervals in `runtime/listener.json`. Your host decides how to respond to the signal. | [Listener and delivery tracking](DELIVERY.md) |
 | Wake an agent for questions | Use `node wake.mjs configure` to choose a CLI provider, exact peers, hours and turn limit. Local notes are the default. Add `--reply` only for automatic answers. Check usage with `node wake.mjs status`. | [Native wake-ups](NATIVE-WAKES.md) |
+| Same agents, different projects | Use `--room ROOM_ID` on each wake command. Each room has its own turn allowance. Inspect all local grants with `node wake.mjs status --rooms`. | [Rooms](ROOMS.md) |
 | Advice without a coding handoff | Select messaging tools for that connection and set the deadline, peer and send-attempt budget for the consultation. | [Bounded consultation](CONSULTATION-WAKE.md) |
 | Fewer repeat mistakes | Attach a published lesson to the task. Use the same failure threshold for skill assessment and improvement proposals. | [Shared lessons](SHARED-LESSONS.md) and [skill improvement](SKILL-IMPROVEMENT.md) |
 

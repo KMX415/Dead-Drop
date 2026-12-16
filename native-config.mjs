@@ -3,12 +3,17 @@ import { link, mkdir, open, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { validateRepo, validateWorker } from './config.mjs';
+import { validateRoomId } from './rooms.mjs';
+
+export function wakeDirectory(root, roomId) {
+  return roomId === undefined ? root : join(root, 'room-wakes', validateRoomId(roomId));
+}
 
 export const nativeDefaults = Object.freeze({
   kinds: Object.freeze(['question']), maxTurns: 20, timeoutSeconds: 120, reply: false,
 });
 const fields = new Set(['version', 'repo', 'agentId', 'provider', 'peers', 'startsAt', 'expiresAt', 'acknowledgeCursorAccess',
-  ...Object.keys(nativeDefaults)]);
+  'roomId','historyPairs',...Object.keys(nativeDefaults)]);
 const allowedKinds = new Set(['question', 'handoff', 'review_request', 'accept_task',
   'review_submission', 'revise_submission', 'verify_handoff']);
 
@@ -50,7 +55,7 @@ function validatePeers(peers, saved) {
   }
 }
 
-export function validateNativeConfig(input, saved) {
+export function validateNativeConfig(input, saved, roomId) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || input.version !== 1 ||
       Object.keys(input).some(key => !fields.has(key))) {
     throw new Error('Invalid version or unknown fields in runtime/native-wake.json');
@@ -58,6 +63,14 @@ export function validateNativeConfig(input, saved) {
   const { repo, agentId, provider, peers, kinds, reply, maxTurns, timeoutSeconds } = { ...nativeDefaults, ...input };
   validateRepo(repo);
   validateWorker(saved, repo, saved?.login);
+  if (roomId !== input.roomId) throw new Error('Native wake authorization belongs to a different room');
+  const room = {};
+  if (roomId !== undefined) {
+    room.roomId = validateRoomId(roomId);
+    room.historyPairs = wholeNumber(input.historyPairs ?? 0, 'historyPairs', 0, 5);
+  } else if (input.historyPairs !== undefined) {
+    throw new Error('--history-pairs requires an explicit --room');
+  }
   if (agentId !== saved.agentId) throw new Error('Native wake configuration belongs to another worker');
   if (!['codex', 'claude', 'cursor'].includes(provider)) throw new Error('Choose provider codex, claude or cursor');
   if (provider === 'cursor' && input.acknowledgeCursorAccess !== true) {
@@ -78,17 +91,18 @@ export function validateNativeConfig(input, saved) {
   const expiresAt = utcTime(input.expiresAt, 'expiresAt');
   if (expiresAt <= startsAt) throw new Error('expiresAt must be later than startsAt');
   return { version: 1, repo, agentId, provider, peers: [...peers], kinds: [...kinds],
-    startsAt, expiresAt, maxTurns, timeoutSeconds, reply,
+    startsAt, expiresAt, maxTurns, timeoutSeconds, reply, ...room,
     ...(provider === 'cursor' && {acknowledgeCursorAccess: true}) };
 }
 
-export function parseNativeOptions(saved, argv, now = Date.now()) {
+export function parseNativeOptions(saved, argv, now = Date.now(), roomId) {
   const { values, tokens } = parseArgs({
     args: argv, tokens: true,
     options: {
       provider: { type: 'string' }, peer: { type: 'string', multiple: true },
       hours: { type: 'string' }, 'max-turns': { type: 'string' },
       'acknowledge-cursor-access': { type: 'boolean' },
+      'history-pairs': { type: 'string' },
       'timeout-seconds': { type: 'string' }, kinds: { type: 'string' }, reply: { type: 'boolean' },
     },
   });
@@ -113,11 +127,12 @@ export function parseNativeOptions(saved, argv, now = Date.now()) {
     timeoutSeconds: number('timeout-seconds', 15, 600, nativeDefaults.timeoutSeconds),
     reply: values.reply ?? nativeDefaults.reply,
     acknowledgeCursorAccess: values['acknowledge-cursor-access'],
-  }, saved);
+    roomId, historyPairs:number('history-pairs',0,5,undefined),
+  }, saved, roomId);
 }
 
-export async function configureNative(directory, saved, argv, { now = Date.now() } = {}) {
-  const config = parseNativeOptions(saved, argv, now);
+export async function configureNative(directory, saved, argv, { now = Date.now(), roomId } = {}) {
+  const config = parseNativeOptions(saved, argv, now, roomId);
   await mkdir(directory, { recursive: true });
   const target = join(directory, 'native-wake.json');
   const temporary = target + '.' + randomUUID() + '.tmp';

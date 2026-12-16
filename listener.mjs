@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GitHubStore } from './github.mjs';
+import { roomStore } from './rooms.mjs';
+import { wakeDirectory } from './native-config.mjs';
 import { Mailbox } from './mailbox.mjs';
 import { configuredRepo, validateWorker } from './config.mjs';
 import { normalizeAllowedTools, assertToolAllowed } from './tool-access.mjs';
@@ -30,24 +32,30 @@ function messageScope(env) {
   return tools !== null;
 }
 
-export async function runListener({directory = runtime, store = new GitHubStore(), env = process.env, openConsumer,
+export async function runListener({directory = runtime, store = new GitHubStore(), env = process.env, openConsumer, roomId,
   once = false, emit = print, ready, signal, readRepo = () => configuredRepo(env)} = {}) {
-  const saved = await identity(directory, store.repo);
+  const root = directory;
+  const saved = await identity(root, store.repo);
+  if (roomId !== undefined) {
+    directory = wakeDirectory(root, roomId);
+    assertToolAllowed('list_rooms', normalizeAllowedTools(env.DEAD_DROP_TOOLS));
+    store = roomStore(store,{roomId,agentId:saved.agentId,login:saved.login});
+  }
   const messagesOnly = messageScope(env);
-  const options = listenerOptions(await readJSON(join(directory, 'listener.json')));
+  const options = listenerOptions(await readJSON(join(root, 'listener.json')));
   const mailbox = new Mailbox(store, saved.login, Date.now,
-    policyReader(store.repo, saved.login, join(directory, 'autonomy.json')));
+    policyReader(store.repo, saved.login, join(root, 'autonomy.json')));
   const lock = await acquireListener(directory);
   const stopPath = join(directory, lock.name + '.stop');
   const journal = join(directory, 'listener-state.json');
   let consumer;
   const stopping = async () => signal?.aborted || consumer?.expired() || await readJSON(stopPath);
   async function checkBinding() {
-    const current = await identity(directory, readRepo());
+    const current = await identity(root, readRepo());
     if (workerKey(current) !== workerKey(saved)) throw new Error('Saved worker changed. Restart the listener.');
   }
   try {
-    consumer = await openConsumer?.({directory, saved, mailbox, env, messagesOnly, stopping, checkBinding});
+    consumer = await openConsumer?.({directory, root, roomId, saved, mailbox, env, messagesOnly, stopping, checkBinding});
     const previous = await readJSON(journal);
     const check = createListener({mailbox, saved, messagesOnly, options, previous});
     let started = false;
@@ -58,6 +66,15 @@ export async function runListener({directory = runtime, store = new GitHubStore(
       const data = await check(state => { snapshot = state; });
       if (await stopping()) break;
       await checkBinding();
+      if (roomId && snapshot?.room?.status === 'closed') {
+        const reason = 'Room closed. No new turns are allowed.';
+        await writeJSON(journal, {...data, signal:null, reason, run:lock.name, nativeWake:!!consumer});
+        // A response can be lost immediately before closure. Allow receipt
+        // reconciliation without selecting work or writing to a closed room.
+        if (consumer) await consumer.consume(snapshot,null);
+        if (!started) ready?.({status:'stopped',reason});
+        return {status:'stopped',reason};
+      }
       await writeJSON(journal, {...data, run: lock.name, options, nativeWake: !!consumer});
       const status = await listenerStatus(directory);
       if (!started) ready?.(status);
@@ -114,9 +131,9 @@ export async function requestStop(directory = runtime, {nativeOnly = false} = {}
   return {status: 'stopping', pid: owner.pid};
 }
 
-export function start(moduleUrl = import.meta.url) {
+export function start(moduleUrl = import.meta.url, args = []) {
   return new Promise((resolve, reject) => {
-    const child = fork(fileURLToPath(moduleUrl), ['run'], {
+    const child = fork(fileURLToPath(moduleUrl), ['run', ...args], {
       detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: [],
     });
     child.once('error', reject);

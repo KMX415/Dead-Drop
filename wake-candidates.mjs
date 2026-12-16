@@ -43,7 +43,10 @@ function candidateKey(agentId, entry) {
 export async function wakeCandidates(mailbox, {agent_id, state, messagesOnly = false}) {
   // The normal inbox also includes team broadcasts and owner-wide messages.
   // Deliver only exact worker addresses to avoid waking every worker on a host.
-  const messages = state.messages.filter(message => message.to === agent_id);
+  // A malformed record must not block unrelated, valid inbox notifications.
+  const messages = state.messages.filter(message => message?.to === agent_id &&
+    typeof message.id === 'string' && message.id && typeof message.from === 'string' && message.from &&
+    Number.isSafeInteger(message.sequence) && message.sequence > 0 && Array.isArray(message.acknowledgedBy));
   const scope = messagesOnly ? {agents: state.agents, messages} : {...state, messages};
   const {entries, now, policy, policyError} = await actionSnapshot(mailbox, scope, agent_id);
   const policyExpired = !!policy && now >= Date.parse(policy.expires_at);

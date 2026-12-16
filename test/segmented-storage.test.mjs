@@ -132,6 +132,28 @@ test('atomic publication retains old snapshot on failure and rejects competing w
   assert.deepEqual((await a.segmented.read(before)).state.messages,[]);
 });
 
+test('revocation before any write, including after tree or commit creation, prevents mailbox publication',async()=>{
+  for(const version of [1,2]) {
+    const git=new GitFixture(),store=git.store();
+    if(version===2)await git.migrate(store);
+    const {state,sha}=await store.read(),head=git.head;
+    state.messages.push({id:'pending'});
+    const stages=version===2?['blobs','trees','commits','dev-agent-mailbox']:['mailbox.json'];
+    for(let allowed=0;allowed<stages.length;allowed++) {
+      git.calls=[];
+      let checks=0;
+      const beforeWrite=async()=>{
+        if(checks++===allowed)throw new Error('Authorization revoked');
+      };
+      await assert.rejects(store.write(state,sha,{beforeWrite}),/Authorization revoked/);
+      const writes=git.calls.filter(c=>c.method!=='GET').map(c=>c.path.split('/').at(-1));
+      assert.deepEqual(writes,stages.slice(0,allowed));
+      assert.equal(git.head,head);
+      assert.deepEqual((await git.store().read()).state.messages,[]);
+    }
+  }
+});
+
 test('lost publication response followed by identical retry sends exactly once',async()=>{
   const git=new GitFixture(),store=git.store(),box=new Mailbox(store,'alice');
   const agent=(await box.join({label:'a',task:'test'})).id;await git.migrate(store);

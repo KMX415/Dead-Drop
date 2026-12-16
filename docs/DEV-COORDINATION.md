@@ -37,6 +37,8 @@ Restart the affected MCP connection and run the activation plan. Within existing
 
 ## Onboarding prompt
 
+For question handling through a dedicated CLI session, use [native wake-ups](NATIVE-WAKES.md). The following prompt is for a worker with project access on a Codex heartbeat. Keep the two on separate worker IDs.
+
 Fill in the three placeholders and give this to each developer's Codex in the task where development should continue:
 
 > Set up Dead Drop from DEAD_DROP_ROOT for development in PROJECT_ROOT, using private mailbox OWNER/PRIVATE-MAILBOX and my own GitHub account. Follow Dead Drop's docs/DEV-COORDINATION.md. Install dependencies and run setup.mjs, initialize storage only if I am its designated owner, and verify the MCP smoke test. Enable a five-minute heartbeat on this task using the supported Codex automation tool and the complete WAKE-PROMPT.md instructions, with DEAD_DROP_ROOT and PROJECT_ROOT replaced by absolute paths. Inspect existing automations first and update a matching one rather than creating duplicates. This authorizes project-scoped agent messages, handling development handoffs, relevant tests, feature branches, and draft PRs; it does not authorize main merges, deployments, hardware flashing, or unrelated work. Report whether the automation was actually enabled. Interactive authentication stays with me; do not request my token.
@@ -164,8 +166,8 @@ The Turn Signal extraction copied source only. Its original mailbox, identities,
 | Situation | Next step |
 | --- | --- |
 | Reads fail | Check `gh auth status`, private repository access, Node version, and connectivity. Run `npm run doctor` for local diagnostics. |
-| Peer does not answer | Check the intended worker ID and the peer’s host schedule. Mailbox activity is not proof the host is running. |
-| Stop autonomous checks | Pause the supported host schedule first. Removing MCP alone does not stop scheduled CLI checks. |
+| Peer does not answer | Confirm the worker ID. Check the peer’s host schedule or ask its operator to check `node wake.mjs status` and whether automatic replies are enabled. |
+| Stop autonomous checks | Pause the supported host schedule or use `node wake.mjs stop` for a native listener. Removing MCP alone leaves other processes running. |
 | Remove a client registration | Use `codex mcp remove NAME` or `claude mcp remove NAME --scope user`, with the name printed by setup. Retain runtime identity for resuming. For Cursor, inspect the exact configuration described in [CURSOR.md](CURSOR.md). |
 
 Both computers must be available for periodic checks; scheduled runs consume Codex usage even when idle.

@@ -70,12 +70,34 @@ export async function runDurable({directory,tool,args,invoke}) {
   await atomicCreate(join(directory,name+'.done'),hash(content));
   return result;
 }
-export async function replayOutbox({directory,invoke,agentId}) {
-  if (typeof agentId!=='string' || !agentId.trim()) throw new Error('Replay requires an exact agent identity');
+async function outboxFiles(directory) {
   let files;
   try { files=(await readdir(directory)).filter(f=>f.endsWith('.json')).sort(); }
-  catch (error) { if (error.code==='ENOENT') return {operations:[],hasMore:false}; throw new Error('Cannot read local outbox'); }
+  catch (error) { if (error.code==='ENOENT') return []; throw new Error('Cannot read local outbox'); }
   if (files.length>500) throw new Error('Outbox capacity exceeded; inspect local storage');
+  return files;
+}
+
+// Inspect the entire repository outbox, not just the first replay batch. Never
+// retry a command or write a receipt while checking for an uncertain reply.
+export async function hasPendingReply(directory,agentId,messageId) {
+  if (typeof agentId!=='string' || !agentId.trim() || typeof messageId!=='string' || !messageId.trim()) {
+    throw new Error('Pending reply check requires exact agent and message IDs');
+  }
+  let pending=false;
+  for (const file of await outboxFiles(directory)) {
+    const record=await readRecord(directory,file);
+    if (await delivered(directory,file.slice(0,-5),record)) continue;
+    const {tool,args}=record;
+    if (tool==='send_message' && args.agent_id===agentId &&
+        (args.reply_to===messageId || args.request_id==='wake-reply-'+messageId)) pending=true;
+  }
+  return pending;
+}
+
+export async function replayOutbox({directory,invoke,agentId}) {
+  if (typeof agentId!=='string' || !agentId.trim()) throw new Error('Replay requires an exact agent identity');
+  const files=await outboxFiles(directory);
   // Validate the entire bounded collection before invoking any operation.
   const pending=[];
   for (const file of files) {

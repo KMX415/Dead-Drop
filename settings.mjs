@@ -1,4 +1,5 @@
 import { listenerOptions } from './listener-core.mjs';
+import { nativeDefaults, validateNativeConfig } from './native-config.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { validateRepo, validateWorker } from './config.mjs';
@@ -46,11 +47,22 @@ export async function inspectSettings(dir = runtime, env = process.env, now = Da
     }));
   });
   const listener = listenerOptions(await localFile(dir,'listener.json'));
-  return {listener,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
+  const authorization = await localFile(dir, 'native-wake.json');
+  let nativeWake = {status: 'unset', provider: null, peerCount: 0, ...nativeDefaults};
+  if (authorization) {
+    const {provider, peers, startsAt, expiresAt, kinds, maxTurns, timeoutSeconds, reply} =
+      validateNativeConfig(authorization, worker);
+    let status = 'configured';
+    if (now < Date.parse(startsAt)) status = 'scheduled';
+    if (now >= Date.parse(expiresAt)) status = 'expired';
+    nativeWake = {status, provider, peerCount: peers.length, startsAt, expiresAt, kinds, maxTurns, timeoutSeconds, reply};
+  }
+  return {listener,nativeWake,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
     tools:normalizeAllowedTools(env.DEAD_DROP_TOOLS), policy, workflows};
 }
 
 function display(report) {
+  const native = report.nativeWake;
   const lines = [
     'Mailbox: ' + (report.repo ?? 'not configured') + ' (' + report.repoSource + ')',
     'Tools for this process (DEAD_DROP_TOOLS): ' + (report.tools?.join(', ') ?? 'all'),
@@ -62,7 +74,15 @@ function display(report) {
     'Optional local listener (runtime/listener.json): ' + report.listener.preset +
       ', active ' + report.listener.activeSeconds + 's, idle ' + report.listener.idleSeconds + 's',
     'Check listener status: node listener.mjs status',
-    'Wake frequency: inspect the schedule in each agent host.',
+    'Native wake authorization (runtime/native-wake.json): ' + native.status,
+    ...(native.provider ? [
+      '  ' + native.provider + ', approved peers: ' + native.peerCount,
+      '  window: ' + native.startsAt + ' to ' + native.expiresAt,
+    ] : ['  Setup: node wake.mjs configure --provider PROVIDER --peer WORKER_ID --hours HOURS']),
+    '  kinds: ' + native.kinds.join(', ') + ', automatic question replies: ' + (native.reply ? 'on' : 'off'),
+    '  turn limit: ' + native.maxTurns + ', timeout: ' + native.timeoutSeconds + 's per turn',
+    'Check active native wake and remaining budget: node wake.mjs status',
+    'Other host wake-ups: inspect the schedule in each agent host.',
     'Choose settings for your use case: docs/OPERATOR-SETTINGS.md',
   ];
   return lines.join('\n');

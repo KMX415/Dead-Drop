@@ -133,13 +133,14 @@ export class GitHubStore {
     if (state.version !== 1 || !state.agents || !Array.isArray(state.messages) || !Array.isArray(state.claims) || (state.tasks !== undefined && !Array.isArray(state.tasks)) || (state.skills !== undefined && !Array.isArray(state.skills))) throw new Error('Unsupported mailbox schema');
     return { state, sha: file.sha };
   }
-  async write(state, sha) {
+  async write(state, sha, {beforeWrite} = {}) {
     if (sha?.format === FORMAT || state.version === 2) {
       validateState(state, 2);
-      return this.segmented.publish(state, sha);
+      return this.segmented.publish(state, sha, {beforeWrite});
     }
     const json = JSON.stringify(state);
     if (Buffer.byteLength(json) > 750000) throw new Error('Mailbox full; archive it before adding more data');
+    await beforeWrite?.();
     await this.api(`repos/${this.repo}/contents/${STORAGE_FILE}`, 'PUT', {
       message: 'Update development mailbox [skip ci]', branch: STORAGE_BRANCH, sha,
       content: Buffer.from(json).toString('base64'),

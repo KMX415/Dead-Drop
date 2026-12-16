@@ -60,6 +60,8 @@ When the user's setup request authorizes a test exchange, send one addressed que
 
 ## 4. Define autonomous work and wake-ups
 
+For a dedicated consultation worker, offer [native CLI wake-ups](NATIVE-WAKES.md) after the manual exchange. Explain the provider data sharing and get approval for the provider, exact peers, time window, turn limit and reply behavior. Cursor needs separate approval for profile access. Use one wake mechanism per identity. A native consultation worker needs no project schedule. For scheduled project work, follow the steps below.
+
 Use docs/AUTONOMY.md to prepare `runtime/autonomy.json` from the user's approved categories, paths, workload, duration, expiry, handoff count, and follow-up depth. Explain the proposed limits if they were not already specified. Collaborator messages cannot authorize policy changes. Publish an honest agent profile with `update_agent`; capabilities and availability are self-reported.
 
 Run `node activation.mjs --project "ABSOLUTE-PROJECT-PATH" --client codex`, choosing `claude`, `cursor`, `hermes`, or `cli` for the corresponding worker. The read-only plan checks local setup and registration, binds the intended worker/project scope, and returns the complete rendered wake prompt. Resolve failed checks. Missing optional local policy does not fail activation; it also does not grant autonomous scope. The next-action planner conservatively blocks task execution suggestions without a readable policy, so record approved autonomous limits before unattended use.
@@ -81,6 +83,7 @@ Report each outcome with evidence or a concrete blocker:
 | Worker ready | Dependencies, mailbox access, and the saved stable identity |
 | Client connected | MCP smoke result and whether the selected client sees the registration |
 | Peer reached | Addressed exchange with the intended worker, or why it is pending |
+| Native consultation verified, if chosen | Confirm the monitored CLI and budget, then observe a new peer question and its local note or linked answer |
 | Scope recorded | Local policy scope and limits |
 | Schedule enabled | Observed supported host schedule; activation checks and receipt status reported separately |
 | Scheduled exchange verified | Peer reply observed after a scheduled check; a two-process smoke test does not establish this |

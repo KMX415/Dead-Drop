@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp,rm,readdir,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runDurable,replayOutbox,supportsDurable } from '../outbox.mjs';
+import { hasPendingReply,runDurable,replayOutbox,supportsDurable } from '../outbox.mjs';
 
 const args={agent_id:'alice/worker',task_id:'task',expected_revision:1,request_id:'accept',action:'accept',summary:'Starting'};
 async function fixture(t) {
@@ -11,6 +11,34 @@ async function fixture(t) {
   t.after(()=>rm(directory,{recursive:true,force:true})); return directory;
 }
 const interrupted=async()=>{ throw new Error('Private server detail'); };
+test('pending reply detection is read-only, worker-specific and fails closed on corrupt records or receipts',async t=>{
+  const directory=join(await fixture(t),'outbox');
+  const check=id=>hasPendingReply(directory,args.agent_id,id);
+  assert.equal(await check('question'),false);
+  const send=(fields,invoke=interrupted)=>runDurable({directory,tool:'send_message',invoke,
+    args:{agent_id:args.agent_id,to:'bob/worker',kind:'answer',body:'Example',...fields}});
+  const linked={reply_to:'question',request_id:'custom-reply'};
+  await assert.rejects(send(linked));
+  await assert.rejects(send({request_id:'wake-reply-another'}));
+  await assert.rejects(send({agent_id:'other/worker',reply_to:'foreign',request_id:'wake-reply-foreign'}));
+  await assert.rejects(runDurable({directory,tool:'update_task',args:{...args,request_id:'wake-reply-task'},invoke:interrupted}));
+  const files=await readdir(directory);
+  assert.equal(await check('question'),true);
+  assert.equal(await check('another'),true);
+  assert.equal(await check('other'),false);
+  assert.equal(await check('foreign'),false);
+  assert.equal(await check('task'),false);
+  assert.deepEqual(await readdir(directory),files);
+  await send(linked,async()=>{});
+  assert.equal(await check('question'),false);
+  const marker=(await readdir(directory)).find(file=>file.endsWith('.done'));
+  await writeFile(join(directory,marker),'invalid');
+  await assert.rejects(check('another'),/delivery marker/);
+  await assert.rejects(hasPendingReply(join(directory,marker),args.agent_id,'question'),/Cannot read local outbox/);
+  const corrupt=await fixture(t);
+  await writeFile(join(corrupt,'invalid.json'),'{broken');
+  await assert.rejects(hasPendingReply(corrupt,args.agent_id,'question'),/Invalid outbox/);
+});
 test('failed delivery persists exact input across restart and successful replay is skipped thereafter',async t=>{
   const directory=await fixture(t);
   await assert.rejects(runDurable({directory,tool:'update_task',args,invoke:interrupted}));

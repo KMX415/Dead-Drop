@@ -93,5 +93,5 @@ export async function listenerStatus(directory) {
   const stale = Date.now() > nextCheckAt + 60_000;
   const status = stopping ? 'stopping' : stale ? 'stale' : failures ? 'backoff' : 'running';
   return {status, pid: owner.pid, observedAt, nextCheckAt, policy, counts, failures, reason,
-    options, messagesOnly, signal: status === 'running' ? data.signal : null};
+    options, messagesOnly, nativeWake: data.nativeWake === true, signal: status === 'running' ? data.signal : null};
 }

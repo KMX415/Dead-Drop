@@ -53,6 +53,18 @@ test('one snapshot selects only direct unread messages, masks collaborator data 
   await assert.rejects(inspect({agent_id: 'b'}), /identity/);
 });
 
+test('malformed inbox entries do not block valid addressed messages on either tool surface', async () => {
+  const {state, inspect} = fixture();
+  state.messages = [message('valid')];
+  const expected = (await inspect()).candidates;
+  state.messages.unshift(null, message('bad-ack', {acknowledgedBy: {}}),
+    message('bad-sequence', {sequence: {toString: 1}}), message({toString: 1}), message('no-sender', {from: null}));
+  assert.equal(expected.length, 1);
+  for (const messagesOnly of [false, true]) {
+    assert.deepEqual((await inspect({messagesOnly})).candidates, expected);
+  }
+});
+
 test('snapshot covers more than one page and reads policy once even with many waiting entries', async () => {
   const {state, policy, mailbox, inspect} = fixture();
   let readCount = 0;

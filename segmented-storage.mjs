@@ -139,8 +139,14 @@ export class SegmentedStorage {
     });
     return {state,sha:{format:FORMAT,head,reachable}};
   }
-  async publish(state,expected,{migration=false}={}) {
+  async publish(state,expected,{migration=false,beforeWrite}={}) {
     if(state.version!==2||expected?.format!==FORMAT||!/^[a-f0-9]{40}$/.test(expected.head))throw new Error('Explicit mailbox migration required');
+    // A bounded worker can lose authorization during the upload. Check again
+    // before every mutation, including the final publication of the branch.
+    const mutate=async (path,method,body)=>{
+      await beforeWrite?.();
+      return this.store.api(path,method,body);
+    };
     const encoded=encodeSnapshot(state);
     await this.privateRepo();
     if(await this.head()!==expected.head)throw Object.assign(new Error('Mailbox revision changed'),{status:409});
@@ -148,21 +154,21 @@ export class SegmentedStorage {
     const tree=[];
     for(const [digest,text] of encoded.nodes) {
       if(!expected.reachable?.has(digest)) {
-        const blob=await this.store.api(`repos/${this.store.repo}/git/blobs`,'POST',{content:text,encoding:'utf-8'});
+        const blob=await mutate(`repos/${this.store.repo}/git/blobs`,'POST',{content:text,encoding:'utf-8'});
         tree.push({path:segmentPath(digest),mode:'100644',type:'blob',sha:blob.sha});
       }
     }
     // Only the new root is mutable. Old content-addressed files remain available
     // for snapshot reads/recovery; no automatic history deletion or Git rewrite.
     tree.push({path:this.file,mode:'100644',type:'blob',content:JSON.stringify(encoded.manifest)});
-    const nextTree=await this.store.api(`repos/${this.store.repo}/git/trees`,'POST',{base_tree:parent.tree.sha,tree});
-    const commit=await this.store.api(`repos/${this.store.repo}/git/commits`,'POST',{
+    const nextTree=await mutate(`repos/${this.store.repo}/git/trees`,'POST',{base_tree:parent.tree.sha,tree});
+    const commit=await mutate(`repos/${this.store.repo}/git/commits`,'POST',{
       message:`${migration?'Migrate':'Update'} segmented development mailbox [skip ci]`,tree:nextTree.sha,parents:[expected.head],
     });
     await this.privateRepo();
     // A non-forced fast-forward is the only publication point. A concurrent
     // sibling commit cannot fast-forward, so readers never see a mixed snapshot.
-    await this.store.api(`repos/${this.store.repo}/git/refs/heads/${this.branch}`,'PATCH',{sha:commit.sha,force:false});
+    await mutate(`repos/${this.store.repo}/git/refs/heads/${this.branch}`,'PATCH',{sha:commit.sha,force:false});
     for(const [digest,text] of encoded.nodes)this.remember(digest,text);
     return {head:commit.sha,segments:encoded.nodes.size,bytes:encoded.manifest.bytes};
   }

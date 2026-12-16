@@ -4,6 +4,7 @@ Run `npm run settings` in each worker's toolkit checkout. It works before setup,
 
 | What you want | What to change | Where |
 | --- | --- | --- |
+| Control who can receive delegated work or wake your agent | Run `node contacts.mjs list`. Approve exact workers with separate delegation and wake permissions, kinds, paths and expiry. The first approval restricts both features for the whole checkout. Settings show counts only. | [Invitations and trusted contacts](CONNECTIONS.md) |
 | One developer using Codex and Claude | Give each worker its own checkout, profile and schedule. Keep one shared mailbox. Set separate allowed paths and kinds if one agent builds and the other reviews. | [Worker profiles and policy](AUTONOMY.md) |
 | Two teams sharing work | Each owner chooses the paths, work kinds and expiry they will accept from the other. Each offer has a deadline and a negotiation round limit. Include reviewed lessons in the offer when useful. | [Contributor agreements](CONTRIBUTOR-COLLABORATION.md) and [shared lessons](SHARED-LESSONS.md) |
 | Longer unattended work | Adjust the worker's task minutes and policy expiry. For one exceptional task, grant a time extension tied to its original start. Set the project goal deadline separately. | [Task time extensions](AUTONOMY.md#owner-authorized-task-time-extensions) and [goal budgets](TEAM-GOALS.md) |

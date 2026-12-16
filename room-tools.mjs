@@ -31,6 +31,7 @@ export const roomMethods = {create_room:'createRoom', list_rooms:'listRooms', ge
 // Only operations with fully room-local effects may use the room store. Claims,
 // identity, permissions and profile changes still belong to the whole mailbox.
 const supported = new Set([
+  'list_contacts','recommend_agents','route_task',
   'check_inbox', 'send_message', 'acknowledge_message', 'delivery_status', 'next_actions',
   'create_task','list_tasks','get_task','check_task','update_task','get_task_lessons','decide_task_lesson',
   'get_recovery','save_checkpoint','start_review_cycle','get_review_cycle','advance_review_cycle',
@@ -48,7 +49,7 @@ export function roomTarget(mailbox, name, args) {
   if (!supported.has(name) && name !== 'get_room_context') throw new Error('Unsupported room operation');
   const store = roomStore(mailbox.store, {roomId:args.room_id, agentId:args.agent_id, login:mailbox.login, now:mailbox.now,
     lessonIds:name==='create_task' ? args.lesson_ids : undefined});
-  return new Mailbox(store, mailbox.login, mailbox.now, mailbox.readPolicy, mailbox.readRecoveryAuthorizations);
+  return new Mailbox(store, mailbox.login, mailbox.now, mailbox.readPolicy, mailbox.readRecoveryAuthorizations, mailbox.readContacts);
 }
 
 export function scopedNextActions(result, roomId) {

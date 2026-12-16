@@ -130,7 +130,7 @@ export class GitHubStore {
       validateState(snapshot.state, 2);
       return snapshot;
     }
-    if (['decisions','integrationChecks','contracts','reviewCycles','checkpoints','skillImprovements','notificationReceipts','collaborationAgreements','negotiations','handoffs'].some(key => state[key] !== undefined && !Array.isArray(state[key]))) throw new Error('Unsupported mailbox schema');
+    if (['invitations','decisions','integrationChecks','contracts','reviewCycles','checkpoints','skillImprovements','notificationReceipts','collaborationAgreements','negotiations','handoffs'].some(key => state[key] !== undefined && !Array.isArray(state[key]))) throw new Error('Unsupported mailbox schema');
     if (state.version !== 1 || !state.agents || !Array.isArray(state.messages) || !Array.isArray(state.claims) || (state.tasks !== undefined && !Array.isArray(state.tasks)) || (state.skills !== undefined && !Array.isArray(state.skills))) throw new Error('Unsupported mailbox schema');
     return { state, sha: file.sha };
   }
@@ -234,6 +234,6 @@ export class GitHubStore {
 function validateState(state,version) {
   if(!state || state.version!==version || !state.agents || typeof state.agents!=='object' || Array.isArray(state.agents) ||
      !Array.isArray(state.messages)||!Array.isArray(state.claims) ||
-     ['tasks','skills','decisions','integrationChecks','contracts','reviewCycles','checkpoints','skillImprovements','notificationReceipts','collaborationAgreements','negotiations','handoffs']
+     ['invitations','tasks','skills','decisions','integrationChecks','contracts','reviewCycles','checkpoints','skillImprovements','notificationReceipts','collaborationAgreements','negotiations','handoffs']
        .some(key=>state[key]!==undefined&&!Array.isArray(state[key])))throw new Error('Unsupported mailbox schema');
 }

@@ -2,7 +2,8 @@ import { listenerOptions } from './listener-core.mjs';
 import { formatHosts, inspectHosts } from './host-status.mjs';
 import { nativeDefaults, validateNativeConfig } from './native-config.mjs';
 import { readFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { contactReader } from './contacts.mjs';
 import { validateRepo, validateWorker } from './config.mjs';
 import { validatePolicy } from './coordination.mjs';
 import { normalizeAllowedTools } from './tool-access.mjs';
@@ -59,7 +60,12 @@ export async function inspectSettings(dir = runtime, env = process.env, now = Da
     nativeWake = {status, provider, peerCount: peers.length, startsAt, expiresAt, kinds, maxTurns, timeoutSeconds, reply};
   }
   const hosts = await inspectHosts(dir,env,now);
-  return {listener,nativeWake,hosts,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
+  const book = contactReader(repo,worker?.login,fileURLToPath(dir))(worker?.agentId);
+  const contacts = {status:book?'configured':'unset',active:0,expired:0,revoked:0};
+  for (const c of book?.contacts ?? []) {
+    contacts[c.revokedAt !== undefined ? 'revoked' : c.expiresAt <= now ? 'expired' : 'active']++;
+  }
+  return {listener,nativeWake,hosts,contacts,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
     tools:normalizeAllowedTools(env.DEAD_DROP_TOOLS), policy, workflows};
 }
 
@@ -86,6 +92,9 @@ function display(report) {
     'Check active native wake and remaining budget: node wake.mjs status',
     'Check separate room authorizations and limits: node wake.mjs status --rooms',
     formatHosts(report.hosts),
+    'Local contacts: ' + report.contacts.status + ', active ' + report.contacts.active +
+      ', expired ' + report.contacts.expired + ', revoked ' + report.contacts.revoked,
+    'Inspect grants: node contacts.mjs list. Invite a peer: docs/CONNECTIONS.md',
     'Choose settings for your use case: docs/OPERATOR-SETTINGS.md',
   ];
   return lines.join('\n');

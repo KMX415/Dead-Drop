@@ -61,6 +61,8 @@ The viewer shows all retained history, newest first, with sender/recipient label
 
 ## Tools and CLI
 
+Use [one-prompt invitations and trusted contacts](CONNECTIONS.md) to connect a peer. The CLI and MCP expose `create_invitation`, `list_invitations`, `revoke_invitation`, `list_contacts` and `recommend_agents` for the saved worker. Receiving an invitation and managing local grants use separate operator commands. The first local grant restricts automatic routing and native wake-ups in the whole checkout, including its rooms.
+
 For a first read, run these from the Dead Drop toolkit directory:
 
 ```sh

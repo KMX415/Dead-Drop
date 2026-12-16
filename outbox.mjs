@@ -5,6 +5,8 @@ import { createHash,randomUUID } from 'node:crypto';
 const allowed=new Set(['decide_task_lesson','recover_contract','request_decision','resolve_decision','create_integration_check','advance_integration_check','propose_contract','advance_contract','create_goal','update_goal','reserve_goal_usage','settle_goal_usage','request_peer_help','advance_peer_help','record_skill_validation','begin_worker_run','finish_worker_run','archive_worker_run','send_message','create_task','update_task','create_skill','review_skill','update_skill','record_skill_use','route_task','save_checkpoint','start_review_cycle','advance_review_cycle','propose_skill_improvement','resolve_skill_improvement','set_collaboration_agreement','revoke_collaboration_agreement','propose_negotiation','advance_negotiation','create_handoff','record_handoff_verification']);
 allowed.add('create_room');
 allowed.add('close_room');
+allowed.add('create_invitation');
+allowed.add('revoke_invitation');
 const hash=text=>createHash('sha256').update(text).digest('hex');
 const canonical=value=> {
   if (value===null || typeof value!=='object') return value;
@@ -15,7 +17,7 @@ const encoded=value=>JSON.stringify(canonical(value));
 export const supportsDurable=(tool,args)=>allowed.has(tool) && typeof args?.request_id==='string' && !!args.request_id.trim() && args.request_id.length<=120 && typeof args?.agent_id==='string' && !!args.agent_id.trim();
 const nameFor=(tool,args)=>hash(encoded({tool,agentId:args.agent_id,requestId:args.request_id,
   ...(args.room_id !== undefined && {roomId:args.room_id}),
-  target:args.task_id??args.skill_id??args.cycle_id??args.improvement_id??args.agreement_id??args.negotiation_id??args.handoff_id??args.goal_id??args.help_id??args.run_id??args.contract_id??args.integration_id??args.decision_id??null}));
+  target:args.task_id??args.skill_id??args.cycle_id??args.improvement_id??args.agreement_id??args.negotiation_id??args.handoff_id??args.goal_id??args.help_id??args.run_id??args.contract_id??args.integration_id??args.decision_id??args.invitation_id??null}));
 const tooLarge=()=>new Error('Outbox record exceeds 100 KB');
 async function atomicCreate(path,content) {
   const temporary=path+'.'+randomUUID()+'.tmp';

@@ -12,7 +12,9 @@ Use `save_checkpoint` between meaningful work segments with the current task and
 
 Check [delivery status](DELIVERY.md#follow-a-delivery) before considering a retry. The optional local listener can signal an overdue route when a retry is eligible. Only the authorized initiator can retry it.
 
-`route_task` combines discovery and assignment in one compare-and-swap write. The creator can route ready work; an assigned worker can route its in-progress or blocked work. Required capability tags and all declared paths must match a candidate's profile. Candidates must report unexpired `available` status. Selection prefers the lowest current assigned workload, breaking ties by worker ID. This is deterministic selection, not a capacity reservation or verified skill assessment.
+`route_task` combines discovery and assignment in one compare-and-swap write. The creator can route ready work. An assigned worker can route in-progress or blocked work. Required capability tags and all declared paths must match a candidate's profile. Candidates must report unexpired `available` status. Original mailbox routing without a local directory prefers the lowest assigned workload, then worker ID.
+
+[Trusted routing](CONNECTIONS.md) applies in rooms, with configured contacts or on request with `trusted_only: true`. Only current, approved delegates qualify. Different owners also need matching agreements. Ties on workload favor reviewed skills, prior collaborations and then worker ID. A trusted delivery stays restricted on retries. Use `recommend_agents` to preview a match without assigning anything.
 
 Save a JSON file under ignored `runtime/`:
 

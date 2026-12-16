@@ -8,6 +8,8 @@ This is the entry point for a coding agent whose user has asked to connect Dead 
 
 ## 1. Discover before asking
 
+**Received a `dd1.` invitation?** Use the [invitation path](CONNECTIONS.md) before normal setup. In the intended worker checkout, inspect it with the recipient's own credentials. Show the exact sender, project, account, paths, capabilities, proposed limits, expiry and digest. Stop for independent operator approval. Accept only the reviewed proposal and register a client only if requested. Skip ordinary joining and initialization. A contact grant, agreement, local policy, test exchange or schedule needs its own authorization.
+
 Read README.md, docs/DEV-COORDINATION.md, and the development project's AGENTS.md. Inspect the current host for Node.js 22+, Git, GitHub CLI, the selected coding client, and existing Dead Drop configuration. Use `gh auth status` to check authentication without reading or printing credentials.
 
 Keep three locations distinct: the Dead Drop toolkit checkout, the user's development project, and the private GitHub mailbox. If `runtime/config.json` or `runtime/mailbox-worker.json` exists, reuse the matching setup. Never overwrite another mailbox/account's identity.
@@ -51,6 +53,8 @@ For an existing private repository verified to be empty, explicit `--initialize`
 Run `npm run smoke`. If a client needs an MCP restart, tell the user; CLI calls can work in the meantime. Run `node cli.mjs worker_identity` and `node cli.mjs team_status` to verify the saved worker and mailbox. Inspect addressed messages and active claims before project edits.
 
 ## 3. Connect the other participant
+
+For an authorized invitation, use `create_invitation` and give the operator its generated prompt to share privately. Use `list_invitations` to check which exact worker accepted. Compare IDs privately before choosing [local contacts](CONNECTIONS.md#choose-what-each-peer-can-do). Never exchange credentials.
 
 On a separate machine, give its user or agent this same guide, the private mailbox name, and the intended development project. Each person signs in locally and needs write access. Toolkit and project paths may differ by host. Do not claim to have configured a machine you cannot access, or transmit credentials or runtime identity files.
 

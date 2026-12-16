@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { bindRoomWorkload, boundedText } from './coordination.mjs';
+import { bindRoomDirectory } from './directory.mjs';
 import { lessonIds as checkedLessonIds } from './lessons.mjs';
 
 // Room content never goes in the default inbox or task queue. Earlier clients
@@ -161,6 +162,7 @@ export function projectRoom(state, {roomId,agentId,login,requireOpen=false,lesso
     skills:pinnedSkills(state,room,lessonIds),
   });
   bindRoomWorkload(projected,state,room,agentId);
+  bindRoomDirectory(projected,state,room,agentId);
   return projected;
 }
 

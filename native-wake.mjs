@@ -5,6 +5,8 @@ import { mkdtemp, lstat } from 'node:fs/promises';
 import { recoverExchanges } from './room-history.mjs';
 import { Mailbox } from './mailbox.mjs';
 import { validateWorker } from './config.mjs';
+import { contactReader } from './contacts.mjs';
+import { within } from './coordination.mjs';
 import { normalizeAllowedTools, assertToolAllowed } from './tool-access.mjs';
 import { readJSON, writeJSON } from './listener-state.mjs';
 import { validateNativeConfig } from './native-config.mjs';
@@ -41,6 +43,7 @@ export async function readNative(directory, saved, {initialize = false,roomId} =
         typeof s.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s.id)) ||
       journal.turns.some((t,index) => !validKey(t?.key) || !validKey(t.channel) ||
         !config.kinds.includes(t.kind) || typeof t.id !== 'string' || !Number.isSafeInteger(t.at) ||
+        (t.requiresContacts !== undefined && t.requiresContacts !== true) ||
         (['running','pending'].includes(t.status) && index !== journal.turns.length - 1) ||
         !['running','pending','sent','note','held','skipped'].includes(t.status))) {
     fail('Native wake record or authorization changed. Stop and inspect local state before continuing.');
@@ -102,6 +105,18 @@ export function parseNativeResult(text, allowReply) {
   return {action:value.action, text:value.text.trim()};
 }
 
+function allowsWake(book, item, state, now) {
+  if (!book) return true;
+  const contact = book.contacts.find(c => c.peerId === item.peer);
+  if (!contact?.wake || contact.revokedAt !== undefined || contact.expiresAt <= now ||
+      !contact.kinds.includes(item.kind)) return false;
+  if (['question', 'handoff', 'review_request'].includes(item.kind)) return true;
+  // selectNativeWork has checked task IDs and paths. Keep paths outside the
+  // model-facing context and require coverage of every path on this snapshot.
+  const task = state.tasks?.find(t => t?.id === item.context.taskId);
+  return !!task?.paths?.length && task.paths.every(path => contact.paths.some(root => within(path, root)));
+}
+
 export async function openNative(context, {invoke, now = Date.now} = {}) {
   const {directory, root = directory, roomId, saved, mailbox, env, stopping, checkBinding} = context;
   const {config, journal, file} = await readNative(directory, saved, {roomId});
@@ -116,9 +131,22 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
   if (expired() || now() < since) fail('Native wake authorization is outside its time window.');
   if (previous()?.status === 'running') fail('Interrupted turn. Check wake status, inspect the provider session, then skip the exact key. No automatic replay.');
   if (finished()) fail('Native wake budget exhausted.');
-  const list = state => {
+  const readContacts = contactReader(saved.repo, saved.login, root);
+  let requiresContacts = journal.turns.some(turn => turn.requiresContacts);
+  const currentContacts = () => {
+    const book = readContacts(saved.agentId);
+    if (!book && requiresContacts) fail('Missing contact directory. Restore it before resuming native wakes.');
+    requiresContacts ||= !!book;
+    return book;
+  };
+  const checkContact = (item, state) => {
+    if (!allowsWake(currentContacts(), item, state, now())) fail('Contact no longer allows this native wake.');
+  };
+  const list = async state => {
     if (state.room?.id !== roomId) fail('Unexpected room for native wake.');
-    return selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly});
+    const items = await selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly});
+    const book = currentContacts(), time = now();
+    return items.filter(item => allowsWake(book, item, state, time));
   };
   const store = mailbox.store;
   const write = () => writeJSON(file, journal);
@@ -127,13 +155,14 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
   const outstanding = state => state.workerRuns?.some(run => run.agentId === saved.agentId && run.status === 'running');
   const pendingReply = id => hasPendingReply(outbox, saved.agentId, id, roomId);
 
-  async function guard() {
+  async function guard(item, state) {
     if (expired() || now() < since || await stopping()) fail('Wake stopped or expired.');
     await checkBinding();
     const live = validateNativeConfig(await readJSON(join(directory, 'native-wake.json')), saved, roomId);
     if (digest([saved.login, live]) !== journal.binding) fail('Authorization changed. Restart after inspection.');
     if ((await readJSON(file))?.binding !== journal.binding) fail('Wake history unavailable. Stop and inspect local state.');
     if (expired() || await stopping()) fail('Wake stopped or expired.');
+    if (item) checkContact(item, state);
   }
 
   // Check the exact question on every CAS attempt. Add acknowledgement to the
@@ -146,6 +175,8 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
         args.room_id !== roomId || turn.channel !== channelKey(args.to, 'question', true) || digest(args) !== turn.payloadDigest) {
       fail('Pending native reply does not match its authorization.');
     }
+    const reply = {peer:args.to, kind:'question'};
+    const guardReply = () => guard(reply);
     const transaction = new Mailbox({
       async read() {
         await guard();
@@ -163,6 +194,7 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
             fail('Incomplete or ambiguous delivery receipt. Inspect the mailbox.');
           }
         } else {
+          checkContact(reply);
           if (outstanding(state) || await pendingReply(turn.id)) fail('Reconcile the worker run or CLI reply before delivery.');
           const eligible = await list(state);
           if (!eligible.some(m => m.key === turn.key && m.peer === args.to && m.id === turn.id)) {
@@ -178,8 +210,8 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
           fail('Question changed before delivery.');
         }
         msg.acknowledgedBy.push(saved.agentId);
-        await guard();
-        await store.write(state, sha, {beforeWrite:guard});
+        await guardReply();
+        await store.write(state, sha, {beforeWrite:guardReply});
       },
     }, saved.login, now);
     const answer = await transaction.send(args);
@@ -233,28 +265,31 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
           fail('Question or worker changed during gateway checks. Recheck the inbox.');
         }
       }
-      await guard();
+      await guard(item, state);
+      if (requiresContacts) turn.requiresContacts = true;
       turn.at = now();
       journal.turns.push(turn);
       await write();
       dispatched = true;
+      checkContact(item, state);
     };
     const abort = new AbortController();
     let checking = false;
     const timer = setInterval(async () => {
       if (checking) return;
       checking = true;
-      try { await guard(); } catch { abort.abort(); } finally { checking = false; }
+      try { await guard(item, state); } catch { abort.abort(); } finally { checking = false; }
     }, 500);
     let result;
     try {
-      await guard();
+      await guard(item, state);
       const request = {provider, cwd, sessionId:session?.id, messageCount:session?.messageCount, acknowledgeCursorAccess: config.acknowledgeCursorAccess,
         prompt:nativePrompt(item, allowReply, exchanges), signal:abort.signal,
         timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())};
       if (invoke) await beforeDispatch();
       const response = invoke ? await invoke(request) : await invokeProvider({...request, config, env, beforeDispatch});
-      await guard();
+      await guard(item, state);
+      if (requiresContacts) turn.requiresContacts = true;
       const reused = !session && Object.values(journal.sessions).some(s => s.id === response.sessionId);
       if (abort.signal.aborted || reused || !response.sessionId || (session && session.id !== response.sessionId)) {
         fail('Session changed or was interrupted.');

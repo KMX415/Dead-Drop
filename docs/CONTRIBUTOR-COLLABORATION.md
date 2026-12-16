@@ -8,6 +8,8 @@ Negotiation is an explicit workflow. Existing ordinary tasks remain compatible a
 do not automatically acquire bilateral agreement requirements. Use negotiation
 when the work needs these contributor commitments and verified completion gates.
 
+[Trusted recommendations and routing](CONNECTIONS.md) between different GitHub owners also check current agreements in both directions. Accepting an invitation creates no agreement. Use negotiation separately when you need a specific worker commitment and verification.
+
 ## Agree on work before starting
 
 Each contributor first records a directional agreement with `set_collaboration_agreement`: the other contributor's `peer_owner`, allowed work categories and paths, an expiry, and a stable request key. Both directions must cover the accepted work. Record these declarations only after the respective humans have authorized that scope. This operation does not modify `runtime/autonomy.json` or provide permission by itself.

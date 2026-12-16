@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { emptyState } from '../github.mjs';
 import { Mailbox } from '../mailbox.mjs';
+import { manageContacts } from '../contacts.mjs';
 import { runDurable } from '../outbox.mjs';
 import { runListener, requestStop } from '../listener.mjs';
 import { readJSON, writeJSON } from '../listener-state.mjs';
@@ -53,6 +54,16 @@ async function fixture(t) {
   const send = (sender = a, body = 'Choose a color', kind = 'question') =>
     sender.mailbox.send({agent_id:sender.id,to:me.id,kind,body,request_id:randomUUID()});
   const journal = () => readJSON(history);
+  const approve = async (peer = a, fields = {}, revision) => {
+    const input = join(directory, 'grant.json');
+    await writeJSON(input, {
+      peer_id:peer.id, alias:peer === a ? 'Local alias' : 'Other alias', kinds:['question'], paths:[],
+      delegate:false, wake:true, expires_at:new Date(now()+60000).toISOString(), ...fields,
+    });
+    const replace = revision === undefined ? [] : ['--replace',String(revision)];
+    return manageContacts(['approve','--input',input,...replace], options);
+  };
+  const revoke = () => manageContacts(['revoke','--peer',a.id],options);
   const wake = (handle = response) => runListener({...options, once:true,
     emit:event => events.push(event), openConsumer:context => openNative(context,{now,invoke:async request => {
       calls.push(request);
@@ -65,7 +76,7 @@ async function fixture(t) {
     const path = join(directory,'outbox',createHash('sha256').update(repo).digest('hex'));
     await assert.rejects(runDurable({directory:path,tool:'send_message',args,invoke:async () => {throw Error('uncertain');}}),/uncertain/);
   };
-  return {directory,env,store,setup,send,wake,calls,events,me,a,b,now,pending,journal,history,auth,
+  return {directory,env,store,setup,send,wake,calls,events,me,a,b,now,pending,journal,history,auth,approve,revoke,
     advance:ms => {time+=ms;}, inspect:() => inspectNative(directory,env),
     manage:(action,...args) => manageNative(action,args,options)};
 }
@@ -156,15 +167,103 @@ test('holds and handoff advice remain local even with replies enabled', async t 
   assert.ok(f.store.state.messages.every(m => !m.acknowledgedBy.length));
 });
 
+test('a directory narrows pinned wakes by exact worker, kind, wake permission and expiry', async t => {
+  const f = await fixture(t);
+  await f.setup('--peer',f.b.id,'--kinds','question,review_request');
+  await f.approve(f.a,{kinds:['review'],delegate:true,wake:false,paths:['src']});
+  await f.send(f.a,'Hidden review','review_request');
+  await f.send(f.b,'Unknown peer');
+  await f.wake();
+  await f.approve(f.a,{wake:false},1);
+  await f.send(f.a,'Old question');
+  await f.wake();
+  await f.approve(f.a,{},2);
+  f.advance(60000);
+  await f.wake();
+  await f.revoke();
+  await f.wake();
+  assert.equal(f.calls.length,0);
+  await f.approve(f.b);
+  await f.wake(r => response(r,'note','Allowed'));
+  assert.equal(f.calls.length,1);
+  assert.match(f.calls[0].prompt,/Unknown peer/);
+  assert.doesNotMatch(f.calls[0].prompt,/Hidden review|Old question|Other alias/);
+  assert.ok(f.store.state.messages.every(m => !m.acknowledgedBy.length));
+});
+
+test('revocation between cached selection and fresh snapshot spends no turn', async t => {
+  const f = await fixture(t);
+  await f.setup('--reply');
+  await f.approve();
+  await f.send();
+  const read = f.store.read.bind(f.store);
+  f.store.read = async revision => {
+    if (revision === undefined) await f.revoke();
+    return read(revision);
+  };
+  await f.wake();
+  assert.equal(f.calls.length,0);
+  assert.equal((await f.journal()).turns.length,0);
+  assert.equal(f.store.state.messages.length,1);
+});
+
+test('native contact revocation aborts active use and rejects a late provider result', async t => {
+  const f = await fixture(t);
+  await f.setup('--reply');
+  await f.approve();
+  await f.send();
+  await assert.rejects(f.wake(async r => {
+    await f.revoke();
+    if (!r.signal.aborted) await new Promise(resolve => {
+      const timer = setTimeout(resolve,4000);
+      r.signal.addEventListener('abort', () => {clearTimeout(timer);resolve();}, {once:true});
+    });
+    return response(r);
+  }), /paused/);
+  assert.equal(f.calls[0].signal.aborted,true);
+  assert.equal(f.store.state.messages.length,1);
+  assert.equal((await f.journal()).turns[0].status,'running');
+});
+
+test('expiry after the provider returns blocks even a local advisory result', async t => {
+  const f = await fixture(t);
+  await f.setup();
+  await f.approve();
+  await f.send();
+  await assert.rejects(f.wake(r => {f.advance(60000);return response(r,'note','Expired advice');}),/paused/);
+  assert.doesNotMatch(JSON.stringify(await f.journal()),/Expired advice/);
+  assert.equal(f.store.state.messages.length,1);
+});
+
+test('revocation at the final publish guard blocks unsent retries even if the directory then disappears', async t => {
+  const f = await fixture(t);
+  await f.setup('--reply');
+  await f.approve();
+  await f.send();
+  const write = f.store.write.bind(f.store);
+  f.store.write = async (...args) => {await f.revoke();return write(...args);};
+  await assert.rejects(f.wake(),/Contact no longer allows/);
+  assert.equal((await f.inspect()).status,'pending_delivery');
+  f.store.write = write;
+  await assert.rejects(f.wake(),/Contact no longer allows/);
+  await unlink(join(f.directory,'contacts.json'));
+  await assert.rejects(f.wake(),/Missing contact directory/);
+  assert.equal(f.store.state.messages.length,1);
+  assert.deepEqual(f.store.state.messages[0].acknowledgedBy,[]);
+  assert.equal(f.calls.length,1);
+});
+
 test('reconcile a lost publication response even without a signal or remaining turns', async t => {
   const f = await fixture(t);
   await f.setup('--reply','--max-turns','1');
+  await f.approve();
   await f.send();
   const write = f.store.write.bind(f.store);
   f.store.write = async (...args) => {await write(...args); throw Error('connection lost');};
   await assert.rejects(f.wake(),/connection lost/);
   assert.equal((await f.inspect()).status,'pending_delivery');
   assert.equal(f.store.state.messages.length,2);
+  await f.revoke();
   f.store.state.messages[0].acknowledgedBy = [];
   await assert.rejects(f.wake(),/ambiguous delivery receipt/);
   f.store.state.messages[0].acknowledgedBy = [f.me.id];
@@ -327,19 +426,24 @@ test('task-triggered wake produces private advice only within active local scope
   await f.setup('--kinds','accept_task','--reply');
   const task = await f.a.mailbox.createTask({
     agent_id:f.a.id, assignee_id:f.me.id, request_id:randomUUID(), title:'Inspect metadata',
-    description:'Review the sorting order', acceptance:['Stable order'], paths:['src'],
+    description:'Review the sorting order', acceptance:['Stable order'], paths:['src/one','src-extra/two'],
   });
   const before = structuredClone(f.store.state);
   await f.wake();
   assert.equal(f.calls.length,0);
   await writeJSON(join(f.directory,'autonomy.json'),{
     version:1,owner:'reader',repo:f.store.repo,expires_at:new Date(f.now()+3600000).toISOString(),
-    allowed_kinds:['implementation'],allowed_paths:['src'],allow_unassigned:false,
+    allowed_kinds:['implementation'],allowed_paths:['src','src-extra'],allow_unassigned:false,
     max_active_tasks:2,max_task_minutes:30,max_chain_depth:1,max_handoffs:2,
   });
+  await f.approve(f.a,{kinds:['accept_task'],paths:['src']});
+  await f.wake();
+  assert.equal(f.calls.length,0);
+  await f.approve(f.a,{kinds:['accept_task'],paths:['src','src-extra']},1);
   await f.wake(r => response(r,'note','Check ordering'));
   assert.equal(f.calls.length,1);
   assert.match(f.calls[0].prompt,/Inspect metadata/);
+  assert.doesNotMatch(f.calls[0].prompt,/src|Local alias/);
   assert.equal((await f.journal()).turns[0].id,task.id);
   assert.deepEqual(f.store.state,before);
 });

@@ -67,11 +67,12 @@ Each section returns up to 10 entries by default. Set `limit` from 1 to 25 and p
 | --- | --- |
 | Messages and status | `send_message`, `check_inbox`, `acknowledge_message`, `delivery_status` |
 | Work and scope | `create_task`, `list_tasks`, `get_task`, `check_task`, `update_task` |
+| Trusted peers | `list_contacts`, `recommend_agents`, `route_task` |
 | Continuation | `save_checkpoint`, `get_recovery`, `next_actions`, `get_task_lessons`, `decide_task_lesson` |
 | Review | `start_review_cycle`, `get_review_cycle`, `advance_review_cycle` |
 | Handoff | `create_handoff`, `get_handoff`, `list_handoffs`, `record_handoff_verification` |
 
-Omitting `room_id` selects the original mailbox. Keep identities, file claims, worker runs, the published skill library and policy global. Active tasks across rooms count toward the same worker limit. Keep dependencies and parent tasks in one room. Goals, contracts, routing and decisions stay in the original mailbox. If a room operation is unavailable, stop and resolve it before continuing.
+Omitting `room_id` selects the original mailbox. Keep identities, file claims, worker runs, the published skill library and policy global. Active tasks across rooms count toward the same worker limit. Keep dependencies and parent tasks in one room. Goals, contracts, invitations and decisions stay in the original mailbox. Room routing always requires a [trusted delegate](CONNECTIONS.md) who participates in that room. Recommendations count work and collaboration within the room. If a room operation is unavailable, stop and resolve it before continuing.
 
 ## Wake two conversations independently
 

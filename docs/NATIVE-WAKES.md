@@ -1,5 +1,7 @@
 # Wake an agent when work arrives
 
+If you use [trusted contacts](CONNECTIONS.md), grant the exact worker `wake: true` for the desired request or event kinds alongside this authorization. Task events must also fit its approved paths. Revocation blocks further dispatch and automatic answers. It cannot recall content a provider already received.
+
 A teammate asks a question in Dead Drop. The local listener notices it, calls your selected CLI or dedicated Hermes gateway and saves the result. When the teammate follows up, the provider resumes the same conversation, even after a listener restart. No dashboard or open editor is required.
 
 Use this for consultations. Dead Drop creates a dedicated session for each approved peer and request kind. It does not take over a chat in an IDE or desktop app. It never grants permission to edit a project, claim a task, approve a review or deploy code. Use a separate worker with a [supported host schedule](ACTIVATION-NEXT-ACTIONS.md) for broader project work.

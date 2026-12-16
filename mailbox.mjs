@@ -19,6 +19,8 @@ import { createTask, listTasks, getTask, updateTask } from './tasks.mjs';
 import { updateAgent, findAgents, checkTask, profileView } from './coordination.mjs';
 import { createSkill, listSkills, getSkill, reviewSkill, updateSkill, recordSkillUse, exportSkill } from './skills.mjs';
 import { routeTask } from './routing.mjs';
+import { createInvitation, listInvitations, revokeInvitation } from './invitations.mjs';
+import { listContacts, recommendAgents } from './directory.mjs';
 import { startReviewCycle, getReviewCycle, advanceReviewCycle } from './review-cycles.mjs';
 import { saveCheckpoint, getRecovery, reportWorkerHealth, teamHealth } from './recovery.mjs';
 import { assessSkills, proposeSkillImprovement, resolveSkillImprovement } from './skill-improvement.mjs';
@@ -87,6 +89,11 @@ export class Mailbox {
   listNotifications = listNotifications;
   acknowledgeNotification = acknowledgeNotification;
   routeTask = routeTask;
+  createInvitation = createInvitation;
+  listInvitations = listInvitations;
+  revokeInvitation = revokeInvitation;
+  listContacts = listContacts;
+  recommendAgents = recommendAgents;
   startReviewCycle = startReviewCycle;
   getReviewCycle = getReviewCycle;
   advanceReviewCycle = advanceReviewCycle;
@@ -111,18 +118,26 @@ export class Mailbox {
   listTasks = listTasks;
   getTask = getTask;
   updateTask = updateTask;
-  constructor(store, login, now = Date.now, readPolicy = async()=>null, readRecoveryAuthorizations = readContractRecoveryAuthorizations) { this.store = store; this.login = login; this.now = now; this.readPolicy = readPolicy; this.readRecoveryAuthorizations = readRecoveryAuthorizations; }
+  constructor(store, login, now = Date.now, readPolicy = async()=>null, readRecoveryAuthorizations = readContractRecoveryAuthorizations, readContacts = ()=>null) {
+    this.store = store;
+    this.login = login;
+    this.now = now;
+    this.readPolicy = readPolicy;
+    this.readRecoveryAuthorizations = readRecoveryAuthorizations;
+    this.readContacts = readContacts;
+  }
   actor(state, id) {
     const a = state.agents[id];
     if (!a || a.owner !== this.login) throw new Error('Agent identity does not belong to your authenticated GitHub account; call join_team');
     return a;
   }
-  async change(apply) {
+  async change(apply, {beforeWrite} = {}) {
     for (let attempt=0;attempt<5;attempt++) {
       const { state, sha } = await this.store.read();
       const before = JSON.stringify(state), result = apply(state);
       if (JSON.stringify(state) === before) return result;
-      try { await this.store.write(state, sha); return result; }
+      await beforeWrite?.();
+      try { await this.store.write(state, sha, {beforeWrite}); return result; }
       catch (error) {
         if (![409,422].includes(error.status) || attempt === 4) throw error;
         await new Promise(resolve => setTimeout(resolve, 50 * (attempt+1)));

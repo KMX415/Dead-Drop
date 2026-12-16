@@ -1,0 +1,114 @@
+import {createHash} from 'node:crypto';
+import {isAbsolute, join} from 'node:path';
+import {validateWorker} from './config.mjs';
+import {relativePath} from './coordination.mjs';
+import {validateRoomId,projectRoom} from './rooms.mjs';
+import {assertChecks,assertContent,readSource,safePath} from './execution-files.mjs';
+import {localRecord} from './worker-state.mjs';
+
+export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const contentHash = text => createHash('sha256').update(text,'utf8').digest('hex');
+export function requireThat(ok,message) { if(!ok) throw new Error(message); }
+export function exactFields(input,keys) {
+  requireThat(input && typeof input==='object' && !Array.isArray(input) &&
+    Object.keys(input).sort().join(',')===[...keys].sort().join(','),'Expected exactly '+keys.join(', '));
+}
+export function validateJob(config,saved) {
+  const common=['version','role','repo','agentId','roomId','taskId','path','expiresAt'];
+  const routing=config?.role==='dispatcher';
+  exactFields(config,[...common,...(routing?['maxAttempts','timeoutMinutes']:
+    ['project','base','provider','checks','maxTurns','maxRounds','shareFile'])]);
+  requireThat(config.version===1 && config.repo===saved.repo && config.agentId===saved.agentId,
+    'Execution requires the authorized mailbox and saved worker');
+  requireThat(['builder','reviewer','dispatcher'].includes(config.role),'Invalid execution role');
+  if(config.roomId!==null) validateRoomId(config.roomId);
+  requireThat(typeof config.taskId==='string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(config.taskId),'Invalid task ID');
+  safePath(config.path);
+  requireThat(config.path.length<=240,'File path must be at most 240 characters');
+  requireThat(typeof config.expiresAt==='string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(config.expiresAt) &&
+    Number.isFinite(Date.parse(config.expiresAt)) && new Date(config.expiresAt).toISOString().slice(0,19)===config.expiresAt.slice(0,19),'Use a UTC execution deadline');
+  function limit(key,max) {
+    requireThat(Number.isInteger(config[key]) && config[key]>0 && config[key]<=max,key+' must be a whole number from 1 to '+max);
+  }
+  if(routing) {
+    limit('maxAttempts',10);
+    limit('timeoutMinutes',1440);
+  } else {
+    requireThat(config.shareFile===true,'Explicit file sharing approval required for the provider and private mailbox');
+    requireThat(['codex','claude'].includes(config.provider),'Use codex or claude for scoped proposals');
+    requireThat(isAbsolute(config.project) && typeof config.base==='string' && /^[0-9a-f]{40}$/.test(config.base),'Pin an absolute project and a full commit');
+    assertChecks(config.checks);
+    assertContent(JSON.stringify(config.checks));
+    limit('maxTurns',20);
+    limit('maxRounds',5);
+  }
+}
+
+export function scoped(root,config,login) {
+  const {roomId,agentId,taskId}=config;
+  const state=roomId ? projectRoom(root,{roomId,agentId,login,requireOpen:true}) : root;
+  const tasks=(state.tasks??[]).filter(t=>t.id===taskId);
+  requireThat(tasks.length===1,'Missing or ambiguous execution task');
+  const task=tasks[0],cycles=(state.reviewCycles??[]).filter(c=>c.taskId===taskId);
+  requireThat(cycles.length<=1,'Ambiguous review history');
+  requireThat(task.paths?.length===1 && task.paths[0]===relativePath(config.path),'Task must cover exactly the configured file');
+  requireThat(!task.goalId && !task.contractId && !task.negotiationId && !task.decisionReceipts?.length &&
+    !task.lessons?.length && !task.parentTaskId && ['implementation','documentation','testing'].includes(task.kind),
+    'Use a standalone implementation, documentation or testing task');
+  return {state,task,cycle:cycles[0]};
+}
+
+// A change of assignment is legitimate during dispatch. A change of purpose
+// never is. The same immutable task and source bind every submission.
+export function taskDigest(t) {
+  return digest([t.id,t.createdBy,t.createdAt,t.title,t.description,t.acceptance,t.paths,t.kind,
+    t.requiredCapabilities,t.dependsOn,t.chainDepth,t.parentTaskId]);
+}
+export async function inspectPlan(config,{directory,store,env,now}) {
+  const saved=await localRecord(join(directory,'mailbox-worker.json'));
+  requireThat(saved && store.repo===config?.repo && (!env.AGENT_MAILBOX_REPO || env.AGENT_MAILBOX_REPO===store.repo),'Check the saved mailbox and worker');
+  validateWorker(saved,store.repo,await store.verify());
+  validateJob(config,saved);
+  requireThat(Date.parse(config.expiresAt)>now(),'Execution deadline passed');
+  const {state:root}=await store.read();
+  const {task,cycle}=scoped(root,config,saved.login);
+  requireThat(['ready','in_progress'].includes(task.status),'Task must be ready or in progress');
+  if(config.role==='dispatcher') requireThat(!cycle && task.createdBy===saved.agentId && !task.assigneeId &&
+    !task.routing && task.status==='ready','Dispatch requires your own unassigned ready task');
+  if(config.role==='builder') requireThat(!cycle && (!task.assigneeId || task.assigneeId===saved.agentId),'Select a new task for this builder');
+  if(config.role==='reviewer') requireThat(task.assigneeId!==saved.agentId && (!cycle ||
+    (cycle.reviewerId===saved.agentId && cycle.phase==='awaiting_review')),'Not a review for this worker');
+  const sourceHash=config.role==='dispatcher'?null:contentHash(await readSource(config));
+  const taskHash=taskDigest(task);
+  const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision]);
+  return {config,taskHash,sourceHash,confirm,
+    task:{title:task.title,description:task.description,acceptance:task.acceptance,createdBy:task.createdBy,
+      assigneeId:task.assigneeId,revision:task.revision},
+    notice:config.role==='dispatcher'?'Authorizes trusted routing of this task only.':
+      'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'};
+}
+
+export const protocol = 'dd-proposal-v1';
+export function packet(config,journal,content,round) {
+  assertContent(content);
+  const {base,roomId,path,taskId}=config;
+  const {syntax,contains,excludes,jsonEquals}=config.checks;
+  const checks=digest([syntax,contains,excludes,jsonEquals?.map(({key,value})=>[key,value])]);
+  const sha=contentHash(content);
+  const id=digest([protocol,base,roomId,path,taskId,journal.taskHash,journal.sourceHash,checks,round,sha]);
+  const chunks=Buffer.from(content).toString('base64url').match(/.{1,440}/g)??[];
+  requireThat(chunks.length && sha!==journal.sourceHash,'Empty or unchanged proposal');
+  return {id,sha,artifacts:[protocol+':'+id,...chunks.map((v,i)=>'part-'+i+':'+v)]};
+}
+export function submission(config,journal,task,cycle) {
+  const record=cycle.history.findLast(h=>h.action==='submit'||h.action==='resubmit');
+  requireThat(record && record.round===cycle.round && record.actorId===cycle.builderId &&
+    record.taskRevision===task.revision && cycle.submittedTaskRevision===task.revision &&
+    Array.isArray(record.artifacts) && record.artifacts.length<=21 &&
+    record.artifacts.every(v=>typeof v==='string' && v.length<=500),'Missing or stale proposal evidence');
+  const encoded=record.artifacts.slice(1).map(v=>v.slice(v.indexOf(':')+1)).join('');
+  const content=Buffer.from(encoded,'base64url').toString('utf8');
+  const proposal=packet(config,journal,content,cycle.round);
+  requireThat(digest(record.artifacts)===digest(proposal.artifacts),'Proposal, task, base or validation checks do not match');
+  return {...proposal,content};
+}

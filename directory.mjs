@@ -86,7 +86,7 @@ function covers(kinds, roots, query) {
     query.paths.every(path => roots.some(root => typeof root === 'string' && within(path,root)));
 }
 
-function agreementsCover(state, from, to, query, now) {
+export function agreementsCover(state, from, to, query, now) {
   if (from === to) return true;
   const agreements = state[roomDirectory]?.agreements ?? state.collaborationAgreements ?? [];
   return [[from,to],[to,from]].every(([owner,peer]) => {

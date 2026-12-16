@@ -4,6 +4,7 @@ import { nativeDefaults, validateNativeConfig } from './native-config.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { contactReader } from './contacts.mjs';
+import { executionStatus } from './execution.mjs';
 import { validateRepo, validateWorker } from './config.mjs';
 import { validatePolicy } from './coordination.mjs';
 import { normalizeAllowedTools } from './tool-access.mjs';
@@ -65,7 +66,9 @@ export async function inspectSettings(dir = runtime, env = process.env, now = Da
   for (const c of book?.contacts ?? []) {
     contacts[c.revokedAt !== undefined ? 'revoked' : c.expiresAt <= now ? 'expired' : 'active']++;
   }
-  return {listener,nativeWake,hosts,contacts,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
+  const {status,role,turns,maxTurns,round,maxRounds}=await executionStatus(fileURLToPath(dir),now);
+  const execution={status,role,turns,maxTurns,round,maxRounds};
+  return {listener,nativeWake,hosts,contacts,execution,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
     tools:normalizeAllowedTools(env.DEAD_DROP_TOOLS), policy, workflows};
 }
 
@@ -95,6 +98,8 @@ function display(report) {
     'Local contacts: ' + report.contacts.status + ', active ' + report.contacts.active +
       ', expired ' + report.contacts.expired + ', revoked ' + report.contacts.revoked,
     'Inspect grants: node contacts.mjs list. Invite a peer: docs/CONNECTIONS.md',
+    'Scoped execution: ' + report.execution.status + (report.execution.role ? ' (' + report.execution.role + ')' : ''),
+    'Inspect the current proposal: node execute.mjs status. Setup: docs/EXECUTION.md',
     'Choose settings for your use case: docs/OPERATOR-SETTINGS.md',
   ];
   return lines.join('\n');

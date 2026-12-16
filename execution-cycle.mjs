@@ -1,0 +1,223 @@
+import {randomUUID} from 'node:crypto';
+import {localRecord,saveNew} from './worker-state.mjs';
+import {digest,contentHash,packet,submission,requireThat} from './execution-plan.mjs';
+import {validateCandidate,readSource} from './execution-files.mjs';
+import {requestChange} from './execution-model.mjs';
+import {publish,reserve,verifyLease,runFor,receipt,finish} from './execution-store.mjs';
+
+const subject=({task,cycle})=>digest([task,cycle]);
+function restrict(ctx,snapshot,lease=false) {
+  return {...ctx,guard:async root=>{
+    const checked=await ctx.guard(root);
+    requireThat(subject(checked)===subject(snapshot),'Task or review changed. Inspect the pending step.');
+    if(lease)verifyLease(root,ctx.config,ctx.journal.pending,ctx.now());
+    return checked;
+  }};
+}
+async function verifiedSource(ctx) {
+  const source=await readSource(ctx.config);
+  requireThat(contentHash(source)===ctx.journal.sourceHash,'Pinned source changed');
+  return source;
+}
+function approved(c,j,task,cycle) {
+  const proposal=submission(c,j,task,cycle);
+  const verdict=cycle.history.at(-1);
+  requireThat(cycle.phase==='approved' && cycle.id===j.cycleId && proposal.id===j.submitted &&
+    cycle.round===j.round && cycle.reviewerId===j.reviewerId && verdict.action==='approve' &&
+    verdict.round===cycle.round && verdict.actorId===j.reviewerId && verdict.taskRevision===task.revision &&
+    digest(verdict.artifacts)===digest(['checked:'+proposal.id]),'Approval does not verify the exact last proposal');
+  return proposal;
+}
+async function complete(ctx,snapshot,recovered=false) {
+  const {config:c,journal:j,save,output}=ctx;
+  const {task,cycle}=snapshot;
+  // The terminal task is one revision later than the reviewed proposal.
+  const proposal=approved(c,j,recovered?{...task,revision:task.revision-1}:task,cycle);
+  await verifiedSource(ctx);
+  requireThat((await validateCandidate(c,proposal.content)).passed,'Approved proposal failed local revalidation');
+  const key=j.id+'-complete';
+  if(recovered) {
+    const last=task.history.at(-1);
+    requireThat(last?.requestId===key && last.action==='complete' && last.actorId===c.agentId &&
+      last.artifacts?.[0]===proposal.id,'Task completed outside this execution');
+  } else {
+    await publish(restrict(ctx,snapshot),({box})=>box.updateTask({agent_id:c.agentId,task_id:c.taskId,
+      action:'complete',expected_revision:task.revision,request_id:key,
+      summary:'Proposal independently reviewed and validated. Project checkout unchanged.',
+      artifacts:[proposal.id,'sha256:'+proposal.sha]}));
+  }
+  const result={base:c.base,path:c.path,sha256:proposal.sha,content:proposal.content};
+  const previous=await localRecord(output);
+  if(previous)requireThat(digest(previous)===digest(result),'Local approved output changed');
+  else await saveNew(output,result);
+  j.approvedHash=proposal.sha;
+  return save('completed','proposal_approved');
+}
+
+// Persist the response before a mailbox mutation. If the response to that
+// mutation is lost, its worker receipt identifies the exact effect.
+async function reconcile(ctx,snapshot,run) {
+  const {journal:j,save,config:c}=ctx;
+  const pending=j.pending;
+  receipt(run,pending);
+  const answer=pending.answer;
+  const {cycle}=snapshot;
+  delete j.pending;
+  if(answer.action==='hold')return save('held','provider_requested_decision');
+  if(answer.action==='retry') {
+    j.retry=answer;
+    return j.turns>=c.maxTurns?save('held','validation_budget'):save('progress','repair_validation');
+  }
+  const record=cycle?.history.find(h=>h.requestId===pending.id+'-review' && h.actorId===c.agentId);
+  const initial=cycle?.requestId===pending.id+'-review' && cycle.builderId===c.agentId;
+  requireThat(initial || record,'Missing exact review receipt');
+  delete j.retry;
+  j.cycleId=cycle.id;
+  j.round=initial?1:record.round;
+  if(answer.action==='propose') {
+    const expected=packet(c,j,answer.content,j.round);
+    requireThat(digest((initial?cycle.history[0]:record).artifacts)===digest(expected.artifacts),'Submission receipt changed');
+    j.submitted=expected.id;
+    return save('progress','review_requested');
+  }
+  requireThat(record.action===answer.action && record.artifacts[0]==='checked:'+pending.proposal,'Verdict receipt changed');
+  if(answer.action==='approve')return save('completed','review_approved');
+  return cycle.phase==='exhausted'?save('held','review_budget'):save('progress','changes_requested');
+}
+
+async function deliver(ctx,snapshot) {
+  const {config:c,journal:j}=ctx;
+  const {task,cycle}=snapshot;
+  const pending=j.pending,answer=pending.answer;
+  requireThat(pending.subject===subject(snapshot) && pending.answerHash===digest(answer),'Pending result changed');
+  const builder=c.role==='builder';
+  const retry=answer.action==='retry', hold=answer.action==='hold';
+  if(!retry && !hold) {
+    const content=builder?answer.content:submission(c,j,task,cycle).content;
+    requireThat((await validateCandidate(c,content)).passed,'Candidate did not pass independent checks');
+  }
+  const guarded=restrict(ctx,snapshot,true);
+  await publish(guarded,async({original,root,box})=>{
+    const run=verifyLease(original,c,pending,ctx.now());
+    if(!retry && !hold) {
+      const request_id=pending.id+'-review';
+      const common={agent_id:c.agentId,request_id,summary:answer.summary};
+      if(builder) {
+        requireThat(answer.action==='propose','Expected proposal');
+        const proposal=packet(c,j,answer.content,(cycle?.round??0)+1);
+        const changed=await box.updateTask({agent_id:c.agentId,task_id:c.taskId,action:'progress',
+          expected_revision:task.revision,request_id:pending.id+'-progress',summary:'Scoped candidate passed local checks',
+          artifacts:[proposal.id]});
+        const submit={...common,expected_task_revision:changed.revision,artifacts:proposal.artifacts};
+        if(!cycle)await box.startReviewCycle({...submit,reviewer_id:j.reviewerId,task_id:c.taskId,max_rounds:c.maxRounds});
+        else await box.advanceReviewCycle({...submit,cycle_id:cycle.id,expected_revision:cycle.revision,action:'resubmit'});
+      } else {
+        requireThat(['approve','request_changes'].includes(answer.action) &&
+          pending.proposal===submission(c,j,task,cycle).id,'Wrong reviewer result');
+        await box.advanceReviewCycle({...common,cycle_id:cycle.id,expected_revision:cycle.revision,
+          expected_task_revision:task.revision,action:answer.action,artifacts:['checked:'+pending.proposal]});
+      }
+    }
+    await finish(root,c,pending,run,hold?'blocked':retry?'failed':'completed',
+      hold?'Operator decision required':retry?'Local checks failed':'Review transition recorded');
+  });
+  // Reconcile on a fresh snapshot, including when another host responded fast.
+  const {state}=await ctx.store.read();
+  return reconcile(ctx,ctx.scope(state),runFor(state,c,pending.id));
+}
+
+async function modelTurn(ctx,snapshot,previous) {
+  const {config:c,journal:j,now,persist,store,save}=ctx;
+  const pending=j.pending;
+  const guarded=restrict(ctx,snapshot,true);
+  const {task}=snapshot;
+  const source=await verifiedSource(ctx);
+  if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
+  const lease=await reserve(restrict(ctx,snapshot),pending);
+  const timeoutMs=Math.min(120000,lease.leaseUntil-now(),Date.parse(c.expiresAt)-now());
+  const abort=new AbortController();
+  const timer=setInterval(async()=>{
+    try {
+      if(ctx.reservedState)await guarded.guard(ctx.reservedState);
+      else await ctx.local();
+    }catch{abort.abort();}
+  },1000);
+  timer.unref();
+  const beforeDispatch=async()=>{
+    requireThat(await store.verify()===ctx.login,'Account changed before dispatch');
+    const latest=(await store.read()).state;
+    await guarded.guard(latest);
+    ctx.reservedState=latest;
+    requireThat(pending.stage==='prepared' && j.turns<c.maxTurns,'Turn already spent');
+    pending.stage='dispatched';
+    j.turns++;
+    await persist();
+  };
+  let answer;
+  try {
+    const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
+    answer=await requestChange({role:c.role,provider:c.provider,path:c.path,source,task,
+      candidate:j.retry?.content??previous?.content,feedback:j.retry?.summary??feedback,checks:c.checks,
+      signal:abort.signal,timeoutMs,invoke:ctx.invoke,beforeDispatch});
+  } finally { clearInterval(timer); }
+  requireThat(!abort.signal.aborted && pending.stage==='dispatched','Dispatch interrupted');
+  requireThat(await store.verify()===ctx.login,'Account changed during provider turn');
+  await guarded.guard(ctx.reservedState);
+  if(answer.action==='propose') {
+    const {failures}=await validateCandidate(c,answer.content);
+    if(answer.content===source)failures.push('File did not change');
+    if(failures.length)answer={action:'retry',content:answer.content,summary:failures.join('. ').slice(0,500)};
+  }
+  pending.answer=answer;
+  pending.answerHash=digest(answer);
+  pending.stage='result';
+  await persist();
+  return deliver(ctx,snapshot);
+}
+
+export async function runCycle(ctx,root,snapshot) {
+  const {config:c,journal:j,save,persist}=ctx;
+  const {task,cycle}=snapshot;
+  const builder=c.role==='builder';
+  if(j.pending?.stage==='result') {
+    const run=runFor(root,c,j.pending.id);
+    if(run && run.status!=='running')return reconcile(ctx,snapshot,run);
+    return deliver(ctx,snapshot);
+  }
+  if(builder && task.status==='completed' && j.submitted)return complete(ctx,snapshot,true);
+  if(cycle && ['cancelled','exhausted'].includes(cycle.phase))return save('held','review_'+cycle.phase);
+  if(!['ready','in_progress'].includes(task.status))return save('held','task_unavailable');
+  const {reviewerId}=await ctx.guard(root);
+  if(!reviewerId)return save('waiting','no_trusted_reviewer');
+  if(builder && !j.reviewerId) {
+    j.reviewerId=reviewerId;
+    await persist();
+  }
+  if(j.cycleId)requireThat(cycle?.id===j.cycleId,'Missing or replaced review');
+  if(builder && task.status==='ready') {
+    requireThat(!cycle && !j.pending,'Unexpected task reset');
+    await publish(restrict(ctx,snapshot),({box})=>box.updateTask({agent_id:c.agentId,task_id:c.taskId,
+      action:'accept',expected_revision:task.revision,request_id:j.id+'-accept',summary:'Accepted isolated proposal work'}));
+    return save('progress','accepted');
+  }
+  if(builder && cycle?.phase==='approved')return complete(ctx,snapshot);
+  if(builder && cycle?.phase==='awaiting_review')return save('waiting','awaiting_verdict');
+  if(!builder && cycle?.phase==='changes_requested')return save('waiting','awaiting_revision');
+  if(!builder && cycle?.phase!=='awaiting_review')return save('held','unexpected_review_phase');
+  const previous=cycle?submission(c,j,task,cycle):undefined;
+  if(builder && cycle) {
+    const verdict=cycle.history.at(-1);
+    requireThat(cycle.phase==='changes_requested' && j.submitted===previous.id && cycle.round===j.round &&
+      verdict.action==='request_changes' && verdict.actorId===j.reviewerId &&
+      verdict.taskRevision===task.revision && verdict.round===j.round &&
+      digest(verdict.artifacts)===digest(['checked:'+previous.id]),'Wrong feedback for the current proposal');
+  }
+  if(j.turns>=c.maxTurns)return save('held','turn_budget');
+  const version=subject(snapshot);
+  if(j.pending)requireThat(j.pending.subject===version && j.pending.stage==='prepared','Check the interrupted turn');
+  else {
+    j.pending={stage:'prepared',id:randomUUID(),subject:version,proposal:previous?.id};
+    await persist();
+  }
+  return modelTurn(ctx,snapshot,previous);
+}

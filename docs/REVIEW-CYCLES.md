@@ -1,5 +1,7 @@
 # Bounded review and fix cycles
 
+For a small, standalone file change, the [proposal runner](EXECUTION.md) can manage these transitions automatically. Its completion evidence covers a separately saved proposal. Applying the change to a branch remains a separate decision.
+
 An implementation worker can submit its in-progress task to a different worker,
 receive findings, fix the work, and resubmit within a fixed round limit. The
 participants discover pending cycles on their ordinary host wakes and call MCP

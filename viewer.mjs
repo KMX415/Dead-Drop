@@ -1,3 +1,4 @@
+import { buildDeliveryIndex } from './delivery-status.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -40,6 +41,10 @@ function displayLabel(state, value) {
   return owner ? `${label} (${owner})` : label;
 }
 
+function messageDelivery({group, status, acknowledgedCount, attention}) {
+  return {group, status, acknowledgedCount, attention};
+}
+
 function publicHistory(repo, state, fetchedAt) {
   for (const message of state.messages) {
     const valid = message
@@ -49,12 +54,14 @@ function publicHistory(repo, state, fetchedAt) {
         || (typeof message.createdAt === 'string' && Number.isFinite(Date.parse(message.createdAt))));
     if (!valid) throw new Error('Malformed mailbox message');
   }
+  const delivery = buildDeliveryIndex({agents: state.agents, messages: state.messages}, fetchedAt);
   return {
     repo: typeof repo === 'string' ? repo : 'unknown',
     fetchedAt: new Date(fetchedAt).toISOString(),
     messages: state.messages.map(message => ({
       id: message.id,
       sequence: message.sequence,
+      delivery: messageDelivery(delivery.messages.get(message.id)),
       from: message.from,
       to: message.to,
       kind: message.kind,

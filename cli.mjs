@@ -37,7 +37,8 @@ export function parseCliArgs(argv) {
   }
   if(inputPath && ['worker_identity','resume_outbox'].includes(name))throw new Error('Local identity/outbox commands do not accept --input');
   if(unattended && name==='join_team')throw new Error('Unattended CLI cannot join_team');
-  return {name,unattended,inputPath};
+  // A delivery inspection must never register a new worker or switch identity.
+  return {name,unattended:unattended || name==='delivery_status',inputPath};
 }
 export function guardedInvoke(mailbox,{allowedTools=null,unattended=false,agentId}={}) {
   return (name,args)=> {

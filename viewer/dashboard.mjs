@@ -19,6 +19,10 @@ function makeTask(task) {
   const meta=text('span','','meta');
   const badge=text('span',status(task.status),'kind'); badge.dataset.status=task.status;
   meta.append(badge,text('span',task.kind));
+  if (task.delivery && task.delivery.status !== task.status) {
+    meta.append(text('span',status(task.delivery.status),'kind'));
+  }
+  if (task.delivery?.attention) meta.append(text('span',status(task.delivery.attention),'dependency-warning'));
   summary.append(meta,text('span',task.title,'route'),text('span',task.assigneeLabel,'excerpt'));
   const pending=task.dependencies.filter(d=>d.status!=='completed');
   if(pending.length) summary.append(text('span',pending.length+' unfinished dependencies','dependency-warning'));

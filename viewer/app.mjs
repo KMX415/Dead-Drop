@@ -25,6 +25,13 @@ function makeMessage(message) {
   const summary = document.createElement('summary');
   const meta = text('span', '', 'meta');
   meta.append(text('span', message.kind.replaceAll('_', ' '), 'kind'), text('span', date(message.createdAt)));
+  const delivery = message.delivery;
+  if (delivery) {
+    const label = delivery.group ? delivery.acknowledgedCount + ' acknowledged' +
+      (delivery.status === 'answered' ? ' · answered' : '') : delivery.status;
+    meta.append(text('span', label, 'kind'));
+    if (delivery.attention) meta.append(text('span', 'Waiting for acknowledgement', 'dependency-warning'));
+  }
   summary.append(meta, text('span', `${message.fromLabel} → ${message.toLabel}`, 'route'));
   const excerpt = text('span', '', 'excerpt');
   const compact = message.body.replace(/\s+/g, ' ').trim();
@@ -63,7 +70,8 @@ function render() {
     // Leave existing elements in place so refresh preserves focus and expansion.
     const current = el('messages').children[index];
     if (current !== node) el('messages').insertBefore(node, current || null);
-    node.hidden = ![message.fromLabel,message.toLabel,message.from,message.to,message.kind,message.body].join(' ').toLocaleLowerCase().includes(query);
+    node.hidden = ![message.fromLabel,message.toLabel,message.from,message.to,message.kind,message.body,
+      message.delivery?.status,message.delivery?.attention?.replaceAll('_',' ')].join(' ').toLocaleLowerCase().includes(query);
     if (!node.hidden) shown++;
   });
   el('count').textContent = loaded ? `${shown} of ${messages.length} messages · Newest first` : '';

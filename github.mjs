@@ -19,6 +19,21 @@ function accessError(code) {
   return Object.assign(new Error(accessDetails[code]), {code});
 }
 
+// gh api --include puts the status line and response headers before the JSON,
+// including on failed requests. Never propagate response bodies or raw headers.
+function responseHeaders(output) {
+  return output.match(/^HTTP\/\S+ \d{3}[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n/)?.[0] ?? '';
+}
+
+function retryDelay(headers) {
+  const retry = headers.match(/^retry-after:[ \t]*(\d+)[ \t]*$/im)?.[1];
+  const exhausted = /^x-ratelimit-remaining:[ \t]*0[ \t]*$/im.test(headers);
+  const reset = headers.match(/^x-ratelimit-reset:[ \t]*(\d+)[ \t]*$/im)?.[1];
+  const delay = Math.max(Number(retry ?? 0) * 1000,
+    exhausted && reset ? Number(reset) * 1000 - Date.now() : 0);
+  return Number.isSafeInteger(delay) && delay > 0 ? delay : 0;
+}
+
 export function run(command, args, input) {
   return new Promise((resolve, reject) => {
     // No shell interpolation, no token copied out of the user's gh credential store.
@@ -34,6 +49,15 @@ export function run(command, args, input) {
       else {
         const error = new Error(err.trim() || `Command failed (${code})`);
         error.status = Number(err.match(/HTTP (\d{3})/)?.[1]) || 0;
+        if (command === 'gh' && args.includes('--include')) {
+          const headers = responseHeaders(out);
+          if (headers) error.status = Number(headers.split(' ')[1]);
+          const delay = retryDelay(headers);
+          if (delay) error.retryAfterMs = delay;
+          else if (error.status === 429 || (error.status === 403 && /rate limit/i.test(err))) {
+            error.retryAfterMs = 60000;
+          }
+        }
         reject(error);
       }
     });
@@ -46,12 +70,33 @@ export class GitHubStore {
   constructor(repo = configuredRepo()) {
     validateRepo(repo);
     this.repo = repo;
+    this.retryAt = 0;
     this.segmented = new SegmentedStorage(this, STORAGE_BRANCH, STORAGE_FILE);
   }
   async api(path, method = 'GET', body) {
+    const remaining = this.retryAt - Date.now();
+    if (remaining > 0) {
+      throw Object.assign(new Error('GitHub rate limit reached'), {status: 429, retryAfterMs: remaining});
+    }
     const args = ['api', '--hostname', 'github.com', '--method', method, '-H', 'Accept: application/vnd.github+json', path];
+    if (method === 'GET') args.push('--include');
     if (body !== undefined) args.push('--input', '-');
-    return JSON.parse(await run('gh', args, body === undefined ? undefined : JSON.stringify(body)));
+    const output = await run('gh', args, body === undefined ? undefined : JSON.stringify(body));
+    const headers = responseHeaders(output);
+    // A successful read can consume the final request in the current window.
+    const delay = retryDelay(headers);
+    if (delay) this.retryAt = Date.now() + delay;
+    return JSON.parse(output.slice(headers.length));
+  }
+  async probeRevision() {
+    // Both mailbox formats publish to the same orphan branch. Do not download
+    // the manifest, mailbox contents or segments to check for new commits.
+    await this.segmented.privateRepo();
+    const revision = await this.segmented.head();
+    if (typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision)) {
+      throw new Error('Invalid mailbox branch revision');
+    }
+    return {revision};
   }
   async verify() {
     const repo = await this.api(`repos/${this.repo}`);
@@ -68,16 +113,19 @@ export class GitHubStore {
     if (repo.permissions?.push !== true) throw accessError('RELAY_WRITE_REQUIRED');
     return user.login;
   }
-  async read() {
+  async read(revision) {
+    if (revision !== undefined && (typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision))) {
+      throw new Error('Invalid mailbox branch revision');
+    }
     // Check visibility on every read, including writes' read-before-CAS. Never silently
     // continue using the mailbox after someone makes the repository public.
     const repo = await this.api(`repos/${this.repo}`);
-    if (!repo.private) throw new Error('Mailbox disabled: repository is no longer private');
-    const file = await this.api(`repos/${this.repo}/contents/${STORAGE_FILE}?ref=${STORAGE_BRANCH}`);
+    if (repo?.private !== true) throw new Error('Mailbox disabled: repository is no longer private');
+    const file = await this.api(`repos/${this.repo}/contents/${STORAGE_FILE}?ref=${revision ?? STORAGE_BRANCH}`);
     if (file.encoding !== 'base64' || file.size > 750000) throw new Error('Unsupported or oversized mailbox state');
     const state = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
     if (state.version === 2) {
-      const snapshot = await this.segmented.read();
+      const snapshot = await this.segmented.read(revision);
       validateState(snapshot.state, 2);
       return snapshot;
     }

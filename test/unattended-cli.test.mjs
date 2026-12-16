@@ -17,6 +17,8 @@ async function temporary(t) {
 test('unattended argument parsing accepts either flag order and rejects invalid requests before setup',()=> {
   assert.deepEqual(parseCliArgs(['check_inbox','--unattended','--input','payload.json']),{name:'check_inbox',unattended:true,inputPath:'payload.json'});
   assert.equal(parseCliArgs(['check_inbox','--input','payload.json','--unattended']).unattended,true);
+  assert.equal(parseCliArgs(['delivery_status']).unattended,true);
+  assert.equal(parseCliArgs(['delivery_status','--unattended']).unattended,true);
   for(const argv of [[],['unknown'],['check_inbox','--unattended','--unattended'],['check_inbox','--input'],['resume_outbox','--input','payload.json'],['join_team','--unattended']])assert.throws(()=>parseCliArgs(argv));
 });
 test('unattended identity loading refuses missing, malformed, and mismatched identities without mailbox calls',async t=> {

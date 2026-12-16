@@ -1,3 +1,4 @@
+import { deliveryStatus } from './delivery-status.mjs';
 import { readContractRecoveryAuthorizations } from './contract-recovery-authorization.mjs';
 import { requestDecision, resolveDecision, getDecision, listDecisions } from './decisions.mjs';
 import { createIntegrationCheck, getIntegrationCheck, listIntegrationChecks, advanceIntegrationCheck } from './integration-checks.mjs';
@@ -76,6 +77,7 @@ export class Mailbox {
   listHandoffs = listHandoffs;
   recordHandoffVerification = recordHandoffVerification;
   nextActions = nextActions;
+  deliveryStatus = deliveryStatus;
   listNotifications = listNotifications;
   acknowledgeNotification = acknowledgeNotification;
   routeTask = routeTask;

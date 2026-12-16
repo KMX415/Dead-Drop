@@ -1,3 +1,4 @@
+import { buildDeliveryIndex } from './delivery-status.mjs';
 import { profileView, taskKinds } from './coordination.mjs';
 import { taskStatuses } from './tasks.mjs';
 import { skillDigest } from './skills.mjs';
@@ -17,6 +18,7 @@ export function dashboard(repo,state,fetchedAt) {
     return {id:a.id,owner:a.owner,label:a.label,seenAt:Number.isFinite(a.seenAt)?a.seenAt:null,profile:profileView(a,fetchedAt)};
   });
   const label=id=>agents.find(a=>a.id===id)?.label ?? id ?? 'Unassigned';
+  const delivery = buildDeliveryIndex({...state, messages: []}, fetchedAt);
   const tasks=(state.tasks??[]).map(t=>{
     requireRecord(t && ['id','title','description','createdBy'].every(k=>isText(t[k])) &&
       taskStatuses.includes(t.status) && isList(t.acceptance) && isList(t.dependsOn) &&
@@ -34,7 +36,8 @@ export function dashboard(repo,state,fetchedAt) {
       return {revision:h.revision,action:h.action,summary:h.summary,actorId:h.actorId,actorLabel:label(h.actorId),
         status:h.status,assigneeId:h.assigneeId,artifacts:h.artifacts,nextSteps:h.nextSteps,createdAt:h.createdAt};
     });
-    return {id:t.id,title:t.title,description:t.description,acceptance:t.acceptance,status:t.status,
+    const { status, attention } = delivery.tasks.get(t.id);
+    return {delivery: {status, attention}, id:t.id,title:t.title,description:t.description,acceptance:t.acceptance,status:t.status,
       revision:t.revision,assigneeId:t.assigneeId,assigneeLabel:label(t.assigneeId),createdBy:t.createdBy,
       creatorLabel:label(t.createdBy),createdAt:t.createdAt,updatedAt:t.updatedAt,
       kind:t.kind??'implementation',paths:t.paths??[],requiredCapabilities:t.requiredCapabilities??[],

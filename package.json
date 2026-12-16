@@ -16,6 +16,7 @@
     "smoke": "node smoke.mjs",
     "listener": "node listener.mjs",
     "wake": "node wake.mjs",
+    "hosts": "node host-status.mjs",
     "settings": "node settings.mjs",
     "doctor": "node doctor.mjs",
     "activate": "node activation.mjs",

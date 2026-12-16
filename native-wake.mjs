@@ -29,13 +29,15 @@ export async function readNative(directory, saved, {initialize = false,roomId} =
     await writeJSON(file, journal);
   }
   const sessions = Object.values(journal?.sessions ?? {});
+  const gateway = config.provider === 'hermes';
   if (!journal || journal.binding !== binding || !Array.isArray(journal.turns) ||
       new Set(sessions.map(s => s?.id)).size !== sessions.length ||
-      new Set(sessions.map(s => s?.cwd)).size !== sessions.length ||
+      (!gateway && new Set(sessions.map(s => s?.cwd)).size !== sessions.length) ||
       journal.turns.length > config.maxTurns || new Set(journal.turns.map(t => t?.key)).size !== journal.turns.length ||
       !journal.sessions || typeof journal.sessions !== 'object' ||
       Array.isArray(journal.sessions) || Object.entries(journal.sessions).some(([k,s]) =>
-        !validKey(k) || !s?.cwd || typeof s.cwd !== 'string' ||
+        !validKey(k) || !s || (gateway ? s.cwd !== undefined || !Number.isSafeInteger(s.messageCount) || s.messageCount < 2
+          : !s.cwd || typeof s.cwd !== 'string') ||
         typeof s.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s.id)) ||
       journal.turns.some((t,index) => !validKey(t?.key) || !validKey(t.channel) ||
         !config.kinds.includes(t.kind) || typeof t.id !== 'string' || !Number.isSafeInteger(t.at) ||
@@ -100,7 +102,7 @@ export function parseNativeResult(text, allowReply) {
   return {action:value.action, text:value.text.trim()};
 }
 
-export async function openNative(context, {invoke = invokeProvider, now = Date.now} = {}) {
+export async function openNative(context, {invoke, now = Date.now} = {}) {
   const {directory, root = directory, roomId, saved, mailbox, env, stopping, checkBinding} = context;
   const {config, journal, file} = await readNative(directory, saved, {roomId});
   const channelKey = (peer,kind,reply) => digest([peer, kind, reply, ...(roomId ? [roomId] : [])]);
@@ -211,7 +213,7 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     if (prior && prior.status !== 'skipped' && !session) fail('Missing saved session. Inspect native wake history.');
     // A missing scratch folder can be detected before contacting the provider.
     // A failed CLI request is ambiguous and still requires manual reconciliation.
-    if (roomId && session) {
+    if (roomId && session && provider !== 'hermes') {
       try { await lstat(session.cwd); } catch (error) {
         if (error.code !== 'ENOENT') throw error;
         session = undefined;
@@ -219,11 +221,24 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     }
     const exchanges = roomId && !session && item.kind === 'question'
       ? recoverExchanges(state, item, config, journal.turns.filter(t => t.channel === channel)) : [];
-    const cwd = session?.cwd ?? await mkdtemp(join(tmpdir(), 'dd-wake-' + provider + '-'));
+    const cwd = provider === 'hermes' ? undefined : session?.cwd ?? await mkdtemp(join(tmpdir(), 'dd-wake-' + provider + '-'));
     const turn = {key:item.key, id:item.id, kind:item.kind, channel, at:now(), status:'running'};
-    await guard();
-    journal.turns.push(turn);
-    await write(); // An interrupted launch consumes its turn; never replay a model blindly.
+    // Failed read-only checks spend no turns. Persist intent before either an
+    // HTTP submission or a CLI launch, even when its result may never arrive.
+    let dispatched = false;
+    const beforeDispatch = async () => {
+      if (provider === 'hermes') {
+        const latest = (await store.read()).state;
+        if (outstanding(latest) || await pendingReply(item.id) || !(await list(latest)).some(i => i.key === item.key)) {
+          fail('Question or worker changed during gateway checks. Recheck the inbox.');
+        }
+      }
+      await guard();
+      turn.at = now();
+      journal.turns.push(turn);
+      await write();
+      dispatched = true;
+    };
     const abort = new AbortController();
     let checking = false;
     const timer = setInterval(async () => {
@@ -234,17 +249,33 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     let result;
     try {
       await guard();
-      const response = await invoke({provider, cwd, sessionId:session?.id, acknowledgeCursorAccess: config.acknowledgeCursorAccess,
+      const request = {provider, cwd, sessionId:session?.id, messageCount:session?.messageCount, acknowledgeCursorAccess: config.acknowledgeCursorAccess,
         prompt:nativePrompt(item, allowReply, exchanges), signal:abort.signal,
-        timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())});
+        timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())};
+      if (invoke) await beforeDispatch();
+      const response = invoke ? await invoke(request) : await invokeProvider({...request, config, env, beforeDispatch});
       await guard();
       const reused = !session && Object.values(journal.sessions).some(s => s.id === response.sessionId);
       if (abort.signal.aborted || reused || !response.sessionId || (session && session.id !== response.sessionId)) {
         fail('Session changed or was interrupted.');
       }
       result = parseNativeResult(response.text, allowReply);
-      journal.sessions[channel] = {cwd, id:response.sessionId};
+      if (provider === 'hermes' && result.text.includes(env.DEAD_DROP_HERMES_KEY)) {
+        throw Object.assign(new Error('Unsafe gateway reply'), {code:'PROVIDER_OUTPUT'});
+      }
+      journal.sessions[channel] = provider === 'hermes'
+        ? {id:response.sessionId, messageCount:response.messageCount} : {cwd, id:response.sessionId};
     } catch (error) {
+      if (!dispatched) {
+        const hint = provider === 'hermes' ? {
+          PROVIDER_AUTH:'Check DEAD_DROP_HERMES_KEY and the dedicated gateway key.',
+          PROVIDER_TOOL:'Check that the dedicated Hermes profile has no enabled tools.',
+          PROVIDER_SESSION:'Verify the dedicated Hermes session and history.',
+        }[error.code] ?? 'Check the approved local Hermes gateway, session and inbox.'
+          : 'Check the CLI installation, workspace and provider permissions.';
+        const providerHint = 'No model request sent. ' + hint + ' Restart the listener when ready.';
+        throw Object.assign(new Error(providerHint), {providerHint});
+      }
       turn.error = /^PROVIDER_[A-Z_]+$/.test(error?.code) ? error.code : 'INTERRUPTED';
       await write();
       fail('Native wake paused (' + turn.error + '). Check wake status and the provider before skipping this turn.');
@@ -264,5 +295,5 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     await write();
     return deliver(turn);
   }
-  return {consume, expired, finished};
+  return {consume, expired, finished, binding:journal.binding};
 }

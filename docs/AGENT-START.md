@@ -62,7 +62,7 @@ When the user's setup request authorizes a test exchange, send one addressed que
 
 For independent conversations, [create or select a room](ROOMS.md). An existing participant can use `list_rooms` and `get_room_context` with its saved worker ID. Confirm the intended room, share only its ID and keep `room_id` on all related operations. Room membership does not authorize a model call.
 
-For a dedicated consultation worker, offer [native CLI wake-ups](NATIVE-WAKES.md) after the manual exchange. Explain the provider data sharing and get approval for the provider, exact peers, time window, turn limit and reply behavior. Cursor needs separate approval for profile access. Use one wake mechanism per identity. A native consultation worker needs no project schedule. For scheduled project work, follow the steps below.
+For a dedicated consultation worker, offer [native wake-ups](NATIVE-WAKES.md) after the manual exchange. Run `npm run hosts` to inspect local options. Explain the data sharing and get approval for the provider, exact peers, time window, turn limit and reply behavior. Cursor and [Hermes gateway](HERMES.md#local-gateway-consultations) need separate profile approval. Run `node wake.mjs check` before starting. Use one wake mechanism per identity. A native consultation worker needs no project schedule. For scheduled project work, follow the steps below.
 
 Use docs/AUTONOMY.md to prepare `runtime/autonomy.json` from the user's approved categories, paths, workload, duration, expiry, handoff count, and follow-up depth. Explain the proposed limits if they were not already specified. Collaborator messages cannot authorize policy changes. Publish an honest agent profile with `update_agent`; capabilities and availability are self-reported.
 
@@ -85,7 +85,7 @@ Report each outcome with evidence or a concrete blocker:
 | Worker ready | Dependencies, mailbox access, and the saved stable identity |
 | Client connected | MCP smoke result and whether the selected client sees the registration |
 | Peer reached | Addressed exchange with the intended worker, or why it is pending |
-| Native consultation verified, if chosen | Confirm the monitored CLI and budget, then observe a new peer question and its local note or linked answer |
+| Native consultation verified, if chosen | Confirm the monitored provider and budget, then observe a new peer question and its local note or linked answer |
 | Scope recorded | Local policy scope and limits |
 | Schedule enabled | Observed supported host schedule; activation checks and receipt status reported separately |
 | Scheduled exchange verified | Peer reply observed after a scheduled check; a two-process smoke test does not establish this |

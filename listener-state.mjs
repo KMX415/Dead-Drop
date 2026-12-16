@@ -83,7 +83,7 @@ export async function acquireListener(directory) {
   };
 }
 
-export async function listenerStatus(directory) {
+export async function listenerStatus(directory, {includeBindings = false} = {}) {
   const owner = await listenerOwner(directory);
   const data = await readJSON(join(directory, 'listener-state.json'));
   const current = owner?.running && data?.run === owner.name;
@@ -93,5 +93,6 @@ export async function listenerStatus(directory) {
   const stale = Date.now() > nextCheckAt + 60_000;
   const status = stopping ? 'stopping' : stale ? 'stale' : failures ? 'backoff' : 'running';
   return {status, pid: owner.pid, observedAt, nextCheckAt, policy, counts, failures, reason,
+    ...(includeBindings && {binding:data.binding, nativeBinding:data.nativeBinding}),
     options, messagesOnly, nativeWake: data.nativeWake === true, signal: status === 'running' ? data.signal : null};
 }

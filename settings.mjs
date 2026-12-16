@@ -1,4 +1,5 @@
 import { listenerOptions } from './listener-core.mjs';
+import { formatHosts, inspectHosts } from './host-status.mjs';
 import { nativeDefaults, validateNativeConfig } from './native-config.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -57,7 +58,8 @@ export async function inspectSettings(dir = runtime, env = process.env, now = Da
     if (now >= Date.parse(expiresAt)) status = 'expired';
     nativeWake = {status, provider, peerCount: peers.length, startsAt, expiresAt, kinds, maxTurns, timeoutSeconds, reply};
   }
-  return {listener,nativeWake,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
+  const hosts = await inspectHosts(dir,env,now);
+  return {listener,nativeWake,hosts,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
     tools:normalizeAllowedTools(env.DEAD_DROP_TOOLS), policy, workflows};
 }
 
@@ -83,7 +85,7 @@ function display(report) {
     '  turn limit: ' + native.maxTurns + ', timeout: ' + native.timeoutSeconds + 's per turn',
     'Check active native wake and remaining budget: node wake.mjs status',
     'Check separate room authorizations and limits: node wake.mjs status --rooms',
-    'Other host wake-ups: inspect the schedule in each agent host.',
+    formatHosts(report.hosts),
     'Choose settings for your use case: docs/OPERATOR-SETTINGS.md',
   ];
   return lines.join('\n');

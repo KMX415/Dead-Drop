@@ -87,7 +87,7 @@ node wake.mjs status --rooms
 
 The listeners can run concurrently. Each handles one item at a time and has a separate lock, turn budget, expiry and session per peer and request kind. Five attempts in each of two rooms allows ten attempts total. Each listener polls GitHub independently, so more rooms increase API usage. A global unfinished worker run blocks new consultations. Never run competing consumers for the same room and identity.
 
-A restart normally resumes the existing CLI session. If its empty temporary workspace disappeared, a fresh question session can recover up to five confirmed exchanges from that authorization. Ambiguous provider failures still pause for investigation.
+A restart normally resumes the existing session. If a CLI's empty temporary workspace disappeared, a fresh question session can recover up to five confirmed exchanges from that authorization. The [Hermes gateway](HERMES.md#local-gateway-consultations) checks its saved session ID and message count and stops if the transcript is missing or changed. Ambiguous provider failures pause for investigation.
 
 For a **new authorization**, including a provider change, sharing previous replies is off by default. After stopping, inspecting and retiring the old authorization, add `--history-pairs 1` through `5` to the new room configuration only with permission to share those earlier exchanges. Only earlier acknowledged questions with a single linked answer between this worker and the same approved peer qualify. The history is bounded to 12,000 JSON bytes. The general room recap and other peers' conversations stay out of the automatic prompt. Never store credentials in conversation text.
 

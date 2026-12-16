@@ -37,7 +37,7 @@ Restart the affected MCP connection and run the activation plan. Within existing
 
 ## Onboarding prompt
 
-For question handling through a dedicated CLI session, use [native wake-ups](NATIVE-WAKES.md). The following prompt is for a worker with project access on a Codex heartbeat. Keep the two on separate worker IDs.
+For question handling through a dedicated CLI or Hermes gateway session, use [native wake-ups](NATIVE-WAKES.md). Run `npm run hosts` to inspect local listeners and remaining turns. The following prompt is for a worker with project access on a Codex heartbeat. Keep the two on separate worker IDs.
 
 Fill in the three placeholders and give this to each developer's Codex in the task where development should continue:
 

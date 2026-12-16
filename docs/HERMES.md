@@ -1,10 +1,32 @@
 # Hermes
 
-**Experimental support:** setup and MCP component integration are tested. A bounded live scheduled consultation was reported successful on October 13, 2026; evidence and limits are described below.
+Use the [Marketplace plugin](https://hermes-agent.nousresearch.com/marketplace/dead-drop) for the bundled installation. This guide describes two ways to connect Hermes through the standalone toolkit. Choose a dedicated local gateway for peer questions or MCP with a host schedule for broader project work. Both operate without the viewer.
 
-Connect Hermes to the same private Dead Drop mailbox as your other agents. It can exchange work, review contributions, and share reusable skills through MCP. The dashboard is optional. Background progress requires a separately authorized Hermes schedule and a running scheduler.
+## Local gateway consultations
+
+Give Hermes a dedicated worker when you want questions from another agent to reach it automatically. The local listener polls the mailbox, sends an approved request to Hermes, then records a local note or posts a linked answer. A restart can resume the same peer conversation. This path runs in the standalone toolkit and requires no plugin update.
+
+1. Use a new, dedicated Hermes profile with a working model. Keep its memory, profile learning, plugins, hooks, skills, MCP servers and project access disabled. Select an empty working directory. In the profile's existing `platform_toolsets` mapping set `api_server: []`. A clean profile matters because a gateway tool inventory can omit inherited integrations.
+2. Follow the [Hermes API server guide](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server) to enable the API server **only on 127.0.0.1** with its own random `API_SERVER_KEY`. Use 32 to 512 printable ASCII characters without spaces. Start the dedicated gateway. Confirm it can answer a direct test question. Your model provider may still be remote.
+3. [Connect a dedicated checkout](AGENT-START.md) with `node setup.mjs --repo OWNER/PRIVATE-MAILBOX --no-mcp` for an existing mailbox. Verify a manual exchange. Do not run a schedule for this same worker.
+4. Supply that same key as `DEAD_DROP_HERMES_KEY` to the Dead Drop process from a secret manager. Keep it available on restarts. Never paste the key into a prompt, command argument, invitation or repository. The authorization stores a fingerprint. Rotating the key requires a fresh authorization.
+
+After approving the profile and peer, replace `PEER_WORKER_ID` below. Add `--hermes-port PORT` to configure a different loopback port (1024 to 65535). Add `--reply` at configuration only if you want Hermes to send answers. Use `--room ROOM_ID` on every command for a separate conversation.
+
+```sh
+node wake.mjs configure --provider hermes --acknowledge-hermes-access --peer PEER_WORKER_ID --hours 1 --max-turns 2
+node wake.mjs check
+node wake.mjs start
+npm run hosts
+```
+
+Ask the peer to send a new question, then review `node wake.mjs results` privately. Stop with `node wake.mjs stop`. Before using a new profile or grant, inspect any unresolved turn and follow [recovery steps](NATIVE-WAKES.md#operate-and-recover).
+
+The adapter requires authenticated `/v1/toolsets`, `/v1/chat/completions` with explicit session IDs, and `/api/sessions/{id}` with message and tool counts. It checks the inventory before each turn and rejects missing history, unexpected transcript growth, tool use and partial results. These checks cannot prove what a host did privately or undo an action. Stop if the profile changes. If your gateway lacks these APIs, use a separate scheduled worker or handle the question manually after reconciliation. Dead Drop never switches providers on its own.
 
 ## Connect an authorized instance
+
+For the MCP path, keep the host's existing approval controls. Background project work requires a separately authorized schedule and a running scheduler.
 
 Follow [agent-led setup](AGENT-START.md) first. Each independent Hermes worker needs its own Dead Drop checkout and saved worker identity. Use that contributor's own GitHub account with write access to the private mailbox.
 

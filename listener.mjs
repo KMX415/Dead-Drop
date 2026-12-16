@@ -56,6 +56,7 @@ export async function runListener({directory = runtime, store = new GitHubStore(
   }
   try {
     consumer = await openConsumer?.({directory, root, roomId, saved, mailbox, env, messagesOnly, stopping, checkBinding});
+    const owner = {run: lock.name, nativeWake: !!consumer, nativeBinding: consumer?.binding};
     const previous = await readJSON(journal);
     const check = createListener({mailbox, saved, messagesOnly, options, previous});
     let started = false;
@@ -68,14 +69,14 @@ export async function runListener({directory = runtime, store = new GitHubStore(
       await checkBinding();
       if (roomId && snapshot?.room?.status === 'closed') {
         const reason = 'Room closed. No new turns are allowed.';
-        await writeJSON(journal, {...data, signal:null, reason, run:lock.name, nativeWake:!!consumer});
+        await writeJSON(journal, {...data, signal:null, reason, ...owner});
         // A response can be lost immediately before closure. Allow receipt
         // reconciliation without selecting work or writing to a closed room.
         if (consumer) await consumer.consume(snapshot,null);
         if (!started) ready?.({status:'stopped',reason});
         return {status:'stopped',reason};
       }
-      await writeJSON(journal, {...data, run: lock.name, options, nativeWake: !!consumer});
+      await writeJSON(journal, {...data, ...owner, options});
       const status = await listenerStatus(directory);
       if (!started) ready?.(status);
       started = true;
@@ -86,8 +87,8 @@ export async function runListener({directory = runtime, store = new GitHubStore(
         } catch (error) {
           // Background stderr is discarded. Leave a content-free diagnostic
           // even if a connection fails before a turn reaches the native journal.
-          await writeJSON(journal, {...data, run:lock.name, options, nativeWake:true,
-            reason:'Native wake paused. Review wake status and results, then check access with npm run doctor.'});
+          await writeJSON(journal, {...data, ...owner, options,
+            reason:error.providerHint ?? 'Native wake paused. Review wake status and results, then check access with npm run doctor.'});
           throw error;
         }
         if (outcome) {
@@ -96,7 +97,7 @@ export async function runListener({directory = runtime, store = new GitHubStore(
             data.reason = outcome.event === 'waiting_for_worker'
               ? 'Reconcile the unfinished worker run.' : 'Inspect the pending CLI reply before continuing.';
             status.reason = data.reason;
-            await writeJSON(journal, {...data, run:lock.name, options, nativeWake:true});
+            await writeJSON(journal, {...data, ...owner, options});
           }
         }
         if (!once && consumer.finished()) break;

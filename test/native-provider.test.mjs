@@ -40,7 +40,7 @@ async function fixture(t, provider, onTurn) {
   const cwd = await directory(t, 'dd-wake-' + provider + '-');
   const bin = await directory(t, 'dd test bin ');
   change(t, 'PATH', ['', '.', 'relative', bin].join(delimiter));
-  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'AGENT_MAILBOX_REPO', 'OPENAI_API_KEY', 'NODE_OPTIONS']) {
+  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'AGENT_MAILBOX_REPO', 'OPENAI_API_KEY', 'NODE_OPTIONS', 'DEAD_DROP_HERMES_KEY']) {
     change(t, key, 'do-not-inherit');
   }
   const name = provider === 'cursor' ? (windows ? 'agent.ps1' : 'agent') : provider + (windows ? '.exe' : '');
@@ -179,6 +179,9 @@ test('rejects replacement or ambiguous host sessions, failed turns, tool events 
     [[...codex.slice(0, 2), {...codex[0], thread_id: 'other'}, ...codex.slice(2)], 'SESSION'],
     [codex.slice(1), 'SESSION'], [codex.slice(0, -1), 'OUTPUT'],
     [[codex[0], codex[3]], 'OUTPUT'], [[...codex, {type: 'turn.failed'}], 'FAILED'],
+    [[codex[0], ...codex], 'SESSION'],
+    [[codex[0], codex[2], codex[3]], 'OUTPUT'],
+    [[codex[0], codex[1], {...codex[2], type:'item.started'}, codex[3]], 'OUTPUT'],
     [[{type: 'item.started', item: {type: 'command_execution'}}, ...codex], 'TOOL'],
     [[{type: 'item.completed', item: {type: 'mcp_tool_call'}}, ...codex], 'TOOL'],
     [[{type: 'tool_call'}, ...codex], 'TOOL'],

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { validateRepo, validateWorker } from './config.mjs';
 import { validateRoomId } from './rooms.mjs';
+import { gatewayFingerprint } from './hermes-gateway.mjs';
 
 export function wakeDirectory(root, roomId) {
   return roomId === undefined ? root : join(root, 'room-wakes', validateRoomId(roomId));
@@ -13,7 +14,7 @@ export const nativeDefaults = Object.freeze({
   kinds: Object.freeze(['question']), maxTurns: 20, timeoutSeconds: 120, reply: false,
 });
 const fields = new Set(['version', 'repo', 'agentId', 'provider', 'peers', 'startsAt', 'expiresAt', 'acknowledgeCursorAccess',
-  'roomId','historyPairs',...Object.keys(nativeDefaults)]);
+  'hermesPort', 'hermesKeyHash', 'acknowledgeHermesAccess', 'roomId','historyPairs',...Object.keys(nativeDefaults)]);
 const allowedKinds = new Set(['question', 'handoff', 'review_request', 'accept_task',
   'review_submission', 'revise_submission', 'verify_handoff']);
 
@@ -72,7 +73,21 @@ export function validateNativeConfig(input, saved, roomId) {
     throw new Error('--history-pairs requires an explicit --room');
   }
   if (agentId !== saved.agentId) throw new Error('Native wake configuration belongs to another worker');
-  if (!['codex', 'claude', 'cursor'].includes(provider)) throw new Error('Choose provider codex, claude or cursor');
+  if (!['codex', 'claude', 'cursor', 'hermes'].includes(provider)) throw new Error('Choose provider codex, claude, cursor or hermes');
+  const gateway = {};
+  if (provider === 'hermes') {
+    if (input.acknowledgeHermesAccess !== true) {
+      throw new Error('Use a dedicated local Hermes profile without tools, MCP, plugins or shared memory. Confirm with --acknowledge-hermes-access.');
+    }
+    if (typeof input.hermesKeyHash !== 'string' || !/^[a-f0-9]{64}$/.test(input.hermesKeyHash)) {
+      throw new Error('Missing Hermes gateway key binding. Set DEAD_DROP_HERMES_KEY in this process before configuration.');
+    }
+    gateway.hermesPort = wholeNumber(input.hermesPort, 'hermesPort', 1024, 65535);
+    gateway.acknowledgeHermesAccess = true;
+    gateway.hermesKeyHash = input.hermesKeyHash;
+  } else if ([input.hermesPort,input.hermesKeyHash,input.acknowledgeHermesAccess].some(v => v !== undefined)) {
+    throw new Error('Gateway options apply only to Hermes');
+  }
   if (provider === 'cursor' && input.acknowledgeCursorAccess !== true) {
     throw new Error('Cursor can access local files and profile tools including MCP. Use a dedicated isolated profile. Only proceed with --acknowledge-cursor-access if you authorize this access.');
   }
@@ -91,17 +106,18 @@ export function validateNativeConfig(input, saved, roomId) {
   const expiresAt = utcTime(input.expiresAt, 'expiresAt');
   if (expiresAt <= startsAt) throw new Error('expiresAt must be later than startsAt');
   return { version: 1, repo, agentId, provider, peers: [...peers], kinds: [...kinds],
-    startsAt, expiresAt, maxTurns, timeoutSeconds, reply, ...room,
+    startsAt, expiresAt, maxTurns, timeoutSeconds, reply, ...room, ...gateway,
     ...(provider === 'cursor' && {acknowledgeCursorAccess: true}) };
 }
 
-export function parseNativeOptions(saved, argv, now = Date.now(), roomId) {
+export function parseNativeOptions(saved, argv, now = Date.now(), roomId, env = process.env) {
   const { values, tokens } = parseArgs({
     args: argv, tokens: true,
     options: {
       provider: { type: 'string' }, peer: { type: 'string', multiple: true },
       hours: { type: 'string' }, 'max-turns': { type: 'string' },
       'acknowledge-cursor-access': { type: 'boolean' },
+      'acknowledge-hermes-access': { type: 'boolean' }, 'hermes-port': { type:'string' },
       'history-pairs': { type: 'string' },
       'timeout-seconds': { type: 'string' }, kinds: { type: 'string' }, reply: { type: 'boolean' },
     },
@@ -127,12 +143,15 @@ export function parseNativeOptions(saved, argv, now = Date.now(), roomId) {
     timeoutSeconds: number('timeout-seconds', 15, 600, nativeDefaults.timeoutSeconds),
     reply: values.reply ?? nativeDefaults.reply,
     acknowledgeCursorAccess: values['acknowledge-cursor-access'],
+    acknowledgeHermesAccess: values['acknowledge-hermes-access'],
+    hermesPort: number('hermes-port',1024,65535,values.provider === 'hermes' ? 8642 : undefined),
+    hermesKeyHash: values.provider === 'hermes' ? gatewayFingerprint(env) : undefined,
     roomId, historyPairs:number('history-pairs',0,5,undefined),
   }, saved, roomId);
 }
 
-export async function configureNative(directory, saved, argv, { now = Date.now(), roomId } = {}) {
-  const config = parseNativeOptions(saved, argv, now, roomId);
+export async function configureNative(directory, saved, argv, { now = Date.now(), roomId, env } = {}) {
+  const config = parseNativeOptions(saved, argv, now, roomId, env);
   await mkdir(directory, { recursive: true });
   const target = join(directory, 'native-wake.json');
   const temporary = target + '.' + randomUUID() + '.tmp';

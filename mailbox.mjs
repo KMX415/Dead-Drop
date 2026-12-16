@@ -1,3 +1,5 @@
+import { createRoom, listRooms, closeRoom } from './rooms.mjs';
+import { getRoomContext } from './room-context.mjs';
 import { deliveryStatus } from './delivery-status.mjs';
 import { readContractRecoveryAuthorizations } from './contract-recovery-authorization.mjs';
 import { requestDecision, resolveDecision, getDecision, listDecisions } from './decisions.mjs';
@@ -33,6 +35,10 @@ const overlap = (a,b) => a === b || a.startsWith(b+'/') || b.startsWith(a+'/');
 const recipient = (m, a) => m.to === a.id || m.to.toLowerCase() === a.owner.toLowerCase() || m.to === 'team';
 
 export class Mailbox {
+  createRoom = createRoom;
+  listRooms = listRooms;
+  closeRoom = closeRoom;
+  getRoomContext = getRoomContext;
   requestDecision = requestDecision;
   resolveDecision = resolveDecision;
   getDecision = getDecision;
@@ -152,6 +158,7 @@ export class Mailbox {
     const id=randomUUID();
     return this.change(state=>{
       const a=this.actor(state,agent_id);
+      if (state.room && (!Object.hasOwn(state.agents,to) || to===agent_id)) throw new Error('Choose another exact room participant');
       const old=state.messages.find(m=>m.from===a.id && m.requestId===request_id);
       if(old){
         if(old.to!==to || old.body!==body || old.kind!==kind || old.replyTo!==(reply_to??null))throw new Error('request_id already used for different content');
@@ -161,6 +168,10 @@ export class Mailbox {
       if(to!=='team' && !Object.hasOwn(state.agents,to) && !Object.values(state.agents).some(p=>p.owner.toLowerCase()===to.toLowerCase()))throw new Error('Recipient has not joined; use team_status for known recipients');
       if(reply_to && !state.messages.some(m=>m.id===reply_to && (recipient(m,a)||m.from===a.id)))throw new Error('Reply target not found in this conversation');
       const parent=reply_to ? state.messages.find(m=>m.id===reply_to) : null;
+      if (state.room && parent && !(parent.from===to && parent.to===a.id ||
+          kind!=='answer' && parent.from===a.id && parent.to===to)) {
+        throw new Error('Room replies must stay between the original participants');
+      }
       if(parent && (parent.depth??0)>=4)throw new Error('Conversation reached four reply hops; ask a human before continuing');
       const message={id,sequence:(state.messages.at(-1)?.sequence??0)+1,from:a.id,owner:a.owner,to,body,kind,depth:parent?(parent.depth??0)+1:0,requestId:request_id,replyTo:reply_to??null,createdAt:this.now(),acknowledgedBy:[]};
       state.messages.push(message);a.seenAt=this.now();return message;

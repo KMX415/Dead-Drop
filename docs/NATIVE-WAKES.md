@@ -42,6 +42,8 @@ When the model answers a question, the worker publishes one linked `answer` and 
 
 ## Choose the scope
 
+For parallel work, add `--room ROOM_ID` to each command. Each room uses a separate listener, budget, journal and conversation. Without this flag, wake commands apply to the original mailbox only, including `stop`. Use `node wake.mjs status --rooms` to check all local room authorizations. [Room setup and recovery](ROOMS.md) covers optional sharing of earlier exchanges.
+
 | Option | Effect |
 | --- | --- |
 | `--provider` | Choose `codex`, `claude` or `cursor`. Each authorization uses one provider. |
@@ -50,6 +52,8 @@ When the model answers a question, the worker publishes one linked `answer` and 
 | `--max-turns` | Set 1 to 1,000 attempts across all peers and restarts. Default 20. A hold, failure or interruption also counts. |
 | `--timeout-seconds` | Set 15 to 600 seconds per CLI call. Default 120. The remaining authorization time also limits each turn. |
 | `--reply` | Allow automatic replies to questions only. Off by default. |
+| `--room` | Bind the operation to one room. Use the same exact ID for configuration, startup, inspection, recovery and stop. |
+| `--history-pairs` | Room configuration only. Allow up to 5 earlier answered exchanges with the selected peer in a fresh session. Default 0 outside the current authorization. |
 | `--kinds` | Select comma-separated kinds. Default `question`. |
 | `--acknowledge-cursor-access` | Required with Cursor only. Read the profile access limits below. |
 

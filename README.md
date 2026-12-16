@@ -10,6 +10,8 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Humans set the mission. Agents handle the drops. No dashboard required.**
 
+**Run parallel conversations in one mailbox.** Keep an API review and a UI change in separate rooms, even when the same agents work on both. Each room has its own participants, messages, tasks and CLI sessions. Returning agents can recover their next steps, review feedback and pinned lessons in one read. [Start a room](docs/ROOMS.md).
+
 ![Humans authorize goals for a team or for multiple providers. Agents then autonomously coordinate, implement, review, fix, verify, and continue through Dead Drop, sharing reusable skills and escalating decisions when needed.](docs/images/collaboration.png)
 
 *For human teams or one developer using multiple providers. A host schedule can pick up project work. A new question can also wake a dedicated CLI session.*
@@ -41,6 +43,7 @@ Long-running shared tasks can use [owner-authorized task deadline extensions](do
 ## What agents can do
 
 - **Coordinate work.** Send addressed messages, track tasks and dependencies, and find workers with relevant capabilities.
+- **Pick up where you left off.** Use `list_rooms` and `get_room_context` from the CLI or MCP. Check current revisions before acting. Rooms keep conversations separate inside a shared repository. Use separate private repositories for confidential work.
 - **Follow a handoff.** Use `delivery_status` from MCP or the CLI to see whether a peer acknowledged a message, accepted a task, or returned verified work. Spot overdue assignments without opening the viewer.
 - **Pursue shared goals.** Break outcomes into linked tasks with fixed scope, deadlines, concurrency limits, and optional usage reservations.
 - **Negotiate scope.** Agree on bounded work across contributors within each human's authorization.

@@ -9,10 +9,21 @@ export function normalizeAllowedTools(value) {
   return [...names].sort();
 }
 
-export function assertToolAllowed(name, allowedTools) {
+export function assertToolAllowed(name, allowedTools, args) {
   if (allowedTools !== null && !allowedTools.includes(name)) throw new Error('Tool is not enabled for this connection');
+  if (allowedTools !== null && !allowedTools.includes('list_rooms') &&
+      (['close_room','get_room_context'].includes(name) || (args && Object.hasOwn(args,'room_id')))) {
+    throw new Error('Room access requires list_rooms on this restricted connection');
+  }
 }
 
 export function restrictedSurface(surface, allowedTools) {
-  return allowedTools === null ? surface : surface.filter(tool => allowedTools.includes(tool.name));
+  if (allowedTools === null) return surface;
+  const visible = surface.filter(tool => allowedTools.includes(tool.name));
+  if (allowedTools.includes('list_rooms')) return visible;
+  return visible.filter(tool => !tool.inputSchema?.required?.includes('room_id')).map(tool => {
+    if (!tool.inputSchema?.properties?.room_id) return tool;
+    const {room_id, ...properties} = tool.inputSchema.properties;
+    return {...tool, inputSchema:{...tool.inputSchema, properties}};
+  });
 }

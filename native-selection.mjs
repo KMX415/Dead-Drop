@@ -92,6 +92,7 @@ function validHandoff(h, task, actor, state, policy, now) {
 // transport calls, acknowledgements, task transitions, or provider invocations.
 export async function selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly = false}) {
   validateWorker(saved, mailbox.store.repo, mailbox.login);
+  if (state.room && state.room.status !== 'open') return [];
   const self = saved.agentId;
   if (!registered(state, self)) throw new Error('Saved worker identity is not registered in this mailbox');
   if (!timestamp(since)) throw new Error('Expected a native wake start time in milliseconds');
@@ -123,7 +124,7 @@ export async function selectNativeWork(mailbox, {saved, state, peers, kinds, sin
   function add(kind, peer, id, at, context, version) {
     if (!pinned.has(peer) || !timestamp(at) || at < since || at > now) return;
     const key = createHash('sha256').update(JSON.stringify(
-      [saved.repo, self, kind, peer, id, at, context, version])).digest('hex');
+      [saved.repo, self, kind, peer, id, at, context, version, ...(state.room ? [state.room.id] : [])])).digest('hex');
     result.push({key, kind, peer, id, context});
   }
   for (const entry of entries) {

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, lstat } from 'node:fs/promises';
+import { recoverExchanges } from './room-history.mjs';
 import { Mailbox } from './mailbox.mjs';
 import { validateWorker } from './config.mjs';
 import { normalizeAllowedTools, assertToolAllowed } from './tool-access.mjs';
@@ -15,10 +16,10 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const fail = message => { throw new Error(message); };
 const validKey = key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key);
 
-export async function readNative(directory, saved, {initialize = false} = {}) {
+export async function readNative(directory, saved, {initialize = false,roomId} = {}) {
   const input = await readJSON(join(directory, 'native-wake.json'));
   if (!input) fail('Run node wake.mjs configure with an approved provider, peers and expiry first.');
-  const config = validateNativeConfig(input, saved);
+  const config = validateNativeConfig(input, saved, roomId);
   const binding = digest([saved.login, config]);
   const file = join(directory, 'native-wake-state.json');
   let journal = await readJSON(file);
@@ -48,6 +49,8 @@ export async function readNative(directory, saved, {initialize = false} = {}) {
 export function nativeScope(config, env) {
   const tools = normalizeAllowedTools(env.DEAD_DROP_TOOLS);
   assertToolAllowed('check_inbox', tools);
+  if (config.roomId) assertToolAllowed('list_rooms', tools);
+  if (config.historyPairs) assertToolAllowed('get_room_context', tools);
   if (tools && config.kinds.some(k => !['question','review_request','handoff'].includes(k))) {
     fail('Restricted connections only support addressed message wakes.');
   }
@@ -67,12 +70,13 @@ export function nativeSummary({config, journal}, now = Date.now()) {
     : interrupted ? 'in_flight' : pending ? 'pending_delivery'
     : journal.turns.length >= config.maxTurns ? 'exhausted' : 'configured';
   return {status, provider: config.provider, peerCount: config.peers.length, kinds: config.kinds,
+    ...(config.roomId && {roomId:config.roomId,historyPairs:config.historyPairs}),
     expiresAt: config.expiresAt, reply: config.reply, used: journal.turns.length, maxTurns: config.maxTurns,
     ...(last && {last: {kind:last.kind, at:last.at, status:last.status, error:last.error,
       ...((interrupted || pending) && {key:last.key})}})};
 }
 
-export function nativePrompt(item, allowReply) {
+export function nativePrompt(item, allowReply, exchanges = []) {
   return [
     'This dedicated Dead Drop session is for a single peer. Prior messages in this exact session belong to the same peer.',
     'For follow-up questions you may use facts from earlier turns in this session. Use no tools, files, commands, external services or other conversations.',
@@ -82,7 +86,7 @@ export function nativePrompt(item, allowReply) {
       ? 'Answer the current question using this peer’s messages in this session. Return exactly {"action":"answer","text":"your answer"} as plain JSON.'
       : 'Suggest a useful next step for the local operator from the provided context. Return exactly {"action":"note","text":"your advice"} as plain JSON.',
     'If unsafe, ambiguous or outside scope, return {"action":"hold","text":"short reason"} instead. Use at most 3500 characters. No markdown fences.',
-    JSON.stringify({kind:item.kind, context:item.context}),
+    JSON.stringify({kind:item.kind, ...(exchanges.length && {earlierExchangesWithThisPeer:exchanges}), context:item.context}),
   ].join('\n');
 }
 
@@ -97,8 +101,9 @@ export function parseNativeResult(text, allowReply) {
 }
 
 export async function openNative(context, {invoke = invokeProvider, now = Date.now} = {}) {
-  const {directory, saved, mailbox, env, stopping, checkBinding} = context;
-  const {config, journal, file} = await readNative(directory, saved);
+  const {directory, root = directory, roomId, saved, mailbox, env, stopping, checkBinding} = context;
+  const {config, journal, file} = await readNative(directory, saved, {roomId});
+  const channelKey = (peer,kind,reply) => digest([peer, kind, reply, ...(roomId ? [roomId] : [])]);
   const {provider, peers, kinds, maxTurns, timeoutSeconds} = config;
   const messagesOnly = nativeScope(config, env);
   const since = Date.parse(config.startsAt);
@@ -109,18 +114,21 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
   if (expired() || now() < since) fail('Native wake authorization is outside its time window.');
   if (previous()?.status === 'running') fail('Interrupted turn. Check wake status, inspect the provider session, then skip the exact key. No automatic replay.');
   if (finished()) fail('Native wake budget exhausted.');
-  const list = state => selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly});
+  const list = state => {
+    if (state.room?.id !== roomId) fail('Unexpected room for native wake.');
+    return selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly});
+  };
   const store = mailbox.store;
   const write = () => writeJSON(file, journal);
-  const outbox = join(directory, 'outbox', createHash('sha256').update(saved.repo).digest('hex'));
+  const outbox = join(root, 'outbox', createHash('sha256').update(saved.repo).digest('hex'));
   // Expired but unfinalized worker runs still require reconciliation.
   const outstanding = state => state.workerRuns?.some(run => run.agentId === saved.agentId && run.status === 'running');
-  const pendingReply = id => hasPendingReply(outbox, saved.agentId, id);
+  const pendingReply = id => hasPendingReply(outbox, saved.agentId, id, roomId);
 
   async function guard() {
     if (expired() || now() < since || await stopping()) fail('Wake stopped or expired.');
     await checkBinding();
-    const live = validateNativeConfig(await readJSON(join(directory, 'native-wake.json')), saved);
+    const live = validateNativeConfig(await readJSON(join(directory, 'native-wake.json')), saved, roomId);
     if (digest([saved.login, live]) !== journal.binding) fail('Authorization changed. Restart after inspection.');
     if ((await readJSON(file))?.binding !== journal.binding) fail('Wake history unavailable. Stop and inspect local state.');
     if (expired() || await stopping()) fail('Wake stopped or expired.');
@@ -133,7 +141,7 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     if (!config.reply || turn.kind !== 'question' || args?.agent_id !== saved.agentId ||
         !peers.includes(args.to) || args.kind !== 'answer' || args.reply_to !== turn.id ||
         !safeNativeText(args.body) || args.request_id !== 'wake-reply-' + turn.id ||
-        turn.channel !== digest([args.to, 'question', true]) || digest(args) !== turn.payloadDigest) {
+        args.room_id !== roomId || turn.channel !== channelKey(args.to, 'question', true) || digest(args) !== turn.payloadDigest) {
       fail('Pending native reply does not match its authorization.');
     }
     const transaction = new Mailbox({
@@ -142,6 +150,7 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
         validateWorker(saved, store.repo, await store.verify());
         const snapshot = await store.read();
         const {state} = snapshot;
+        if (state.room?.id !== roomId) fail('Unexpected room for pending delivery.');
         const committed = state.messages.filter(m => m?.from === saved.agentId && m.requestId === args.request_id);
         if (committed.length) {
           const originals = state.messages.filter(m => m?.id === turn.id);
@@ -196,10 +205,20 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     if (await pendingReply(item.id)) return {event:'waiting_for_outbox'};
 
     const allowReply = config.reply && item.kind === 'question';
-    const channel = digest([item.peer, item.kind, allowReply]);
-    const session = journal.sessions[channel];
+    const channel = channelKey(item.peer, item.kind, allowReply);
+    let session = journal.sessions[channel];
     const prior = journal.turns.findLast(t => t.channel === channel);
     if (prior && prior.status !== 'skipped' && !session) fail('Missing saved session. Inspect native wake history.');
+    // A missing scratch folder can be detected before contacting the provider.
+    // A failed CLI request is ambiguous and still requires manual reconciliation.
+    if (roomId && session) {
+      try { await lstat(session.cwd); } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        session = undefined;
+      }
+    }
+    const exchanges = roomId && !session && item.kind === 'question'
+      ? recoverExchanges(state, item, config, journal.turns.filter(t => t.channel === channel)) : [];
     const cwd = session?.cwd ?? await mkdtemp(join(tmpdir(), 'dd-wake-' + provider + '-'));
     const turn = {key:item.key, id:item.id, kind:item.kind, channel, at:now(), status:'running'};
     await guard();
@@ -216,7 +235,7 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
     try {
       await guard();
       const response = await invoke({provider, cwd, sessionId:session?.id, acknowledgeCursorAccess: config.acknowledgeCursorAccess,
-        prompt:nativePrompt(item, allowReply), signal:abort.signal,
+        prompt:nativePrompt(item, allowReply, exchanges), signal:abort.signal,
         timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())});
       await guard();
       const reused = !session && Object.values(journal.sessions).some(s => s.id === response.sessionId);
@@ -239,7 +258,7 @@ export async function openNative(context, {invoke = invokeProvider, now = Date.n
       return {event:turn.status, kind:item.kind};
     }
     turn.status = 'pending';
-    turn.payload = {agent_id:saved.agentId, to:item.peer, kind:'answer', body:result.text,
+    turn.payload = {agent_id:saved.agentId, ...(roomId && {room_id:roomId}), to:item.peer, kind:'answer', body:result.text,
       reply_to:item.id, request_id:'wake-reply-' + item.id};
     turn.payloadDigest = digest(turn.payload);
     await write();

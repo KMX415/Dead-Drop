@@ -24,7 +24,7 @@ const server=new Server({name:'dead-drop',version:'0.1.0'}, {
 server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:restrictedSurface(tools,allowedTools)}));
 server.setRequestHandler(CallToolRequestSchema,async request=>{
   try {
-    assertToolAllowed(request.params.name,allowedTools);
+    assertToolAllowed(request.params.name,allowedTools,request.params.arguments);
     const result=await call(await instance(),request.params.name,request.params.arguments);
     return {content:[{type:'text',text:JSON.stringify(result)}]};
   }catch(error){return {isError:true,content:[{type:'text',text:error.message}]};}

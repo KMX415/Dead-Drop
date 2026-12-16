@@ -38,11 +38,11 @@ export function parseCliArgs(argv) {
   if(inputPath && ['worker_identity','resume_outbox'].includes(name))throw new Error('Local identity/outbox commands do not accept --input');
   if(unattended && name==='join_team')throw new Error('Unattended CLI cannot join_team');
   // A delivery inspection must never register a new worker or switch identity.
-  return {name,unattended:unattended || name==='delivery_status',inputPath};
+  return {name,unattended:unattended || ['delivery_status','get_room_context','list_rooms','create_room','close_room'].includes(name),inputPath};
 }
 export function guardedInvoke(mailbox,{allowedTools=null,unattended=false,agentId}={}) {
   return (name,args)=> {
-    assertToolAllowed(name,allowedTools);
+    assertToolAllowed(name,allowedTools,args);
     if(unattended && name==='join_team')throw new Error('Unattended CLI cannot join_team');
     if(unattended && args.agent_id!==undefined && args.agent_id!==agentId)throw new Error('Unattended CLI cannot override its saved worker identity');
     return call(mailbox,name,args);
@@ -55,9 +55,11 @@ if(process.argv[1]===fileURLToPath(import.meta.url)) {
     if(!['worker_identity','resume_outbox'].includes(name))assertToolAllowed(name,allowedTools);
     const args=inputPath?JSON.parse(await readFile(inputPath,'utf8')):{};
     if(!args || typeof args!=='object' || Array.isArray(args))throw new Error('Tool arguments must be an object');
+    if (Object.hasOwn(args,'room_id')) assertToolAllowed(name,allowedTools,args);
     const store=new GitHubStore(process.env.AGENT_MAILBOX_REPO),login=await store.verify();
-    const saved=name==='team_health'&&!unattended?null:await worker(store,login,{unattended,allowedTools}),mailbox=new Mailbox(store,login,Date.now,policyReader(store.repo,login));
-    const invoke=guardedInvoke(mailbox,{allowedTools,unattended,agentId:saved?.agentId});
+    const bound = unattended || Object.hasOwn(args,'room_id');
+    const saved=name==='team_health'&&!bound?null:await worker(store,login,{unattended:bound,allowedTools}),mailbox=new Mailbox(store,login,Date.now,policyReader(store.repo,login));
+    const invoke=guardedInvoke(mailbox,{allowedTools,unattended:bound,agentId:saved?.agentId});
     if(name==='worker_identity')console.log(JSON.stringify(saved));
     else if(name==='resume_outbox') {
       const directory=fileURLToPath(new URL('./runtime/outbox/'+createHash('sha256').update(store.repo).digest('hex')+'/',import.meta.url));
@@ -65,7 +67,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)) {
     }
     else {
       if(!['team_status','team_health','join_team','find_agents'].includes(name))args.agent_id??=saved.agentId;
-      if(unattended && args.agent_id!==undefined && args.agent_id!==saved.agentId)throw new Error('Unattended CLI cannot override its saved worker identity');
+      if(bound && args.agent_id!==undefined && args.agent_id!==saved.agentId)throw new Error('Unattended CLI cannot override its saved worker identity');
       const directory=fileURLToPath(new URL('./runtime/outbox/'+createHash('sha256').update(store.repo).digest('hex')+'/',import.meta.url));
       const result=supportsDurable(name,args)?await runDurable({directory,tool:name,args,invoke}):await invoke(name,args);
       console.log(JSON.stringify(result,null,2));

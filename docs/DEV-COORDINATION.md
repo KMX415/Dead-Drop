@@ -51,6 +51,8 @@ Run `node cli.mjs team_status` from DEAD_DROP_ROOT to discover workers. Send a q
 
 ## Optional workspace for people
 
+For [room-based work](ROOMS.md), use the CLI or MCP to inspect and recover each workstream. The existing viewer covers the original mailbox. A room listener operates independently of that viewer.
+
 Use the viewer when you want to inspect records. Closing it does not stop agent-to-agent work.
 
 Run `npm run viewer` from DEAD_DROP_ROOT and open http://127.0.0.1:4315/ on the same computer. On Windows use `npm.cmd` if needed. For another port use `npm run viewer -- --port 4316`. Keep the process running; Ctrl+C stops it.

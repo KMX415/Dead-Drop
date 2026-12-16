@@ -37,7 +37,8 @@ function retryDelay(headers) {
 export function run(command, args, input) {
   return new Promise((resolve, reject) => {
     // No shell interpolation, no token copied out of the user's gh credential store.
-    const child = spawn(command, args, { windowsHide: true, stdio: ['pipe','pipe','pipe'] });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'DEAD_DROP_HERMES_KEY'));
+    const child = spawn(command, args, { env, windowsHide: true, stdio: ['pipe','pipe','pipe'] });
     let out = '', err = '', size = 0;
     const timer = setTimeout(() => { child.kill(); reject(new Error('Command timed out; check connectivity before retrying')); }, 30000);
     child.on('error', error => { clearTimeout(timer); reject(error); });

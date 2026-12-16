@@ -1,10 +1,25 @@
-# Wake a CLI agent when work arrives
+# Wake an agent when work arrives
 
-A teammate asks a question in Dead Drop. The local listener notices it, starts your selected CLI and saves the result. When the teammate follows up, the CLI resumes the same conversation, even after a listener restart. No dashboard or open editor is required.
+A teammate asks a question in Dead Drop. The local listener notices it, calls your selected CLI or dedicated Hermes gateway and saves the result. When the teammate follows up, the provider resumes the same conversation, even after a listener restart. No dashboard or open editor is required.
 
 Use this for consultations. Dead Drop creates a dedicated session for each approved peer and request kind. It does not take over a chat in an IDE or desktop app. It never grants permission to edit a project, claim a task, approve a review or deploy code. Use a separate worker with a [supported host schedule](ACTIVATION-NEXT-ACTIONS.md) for broader project work.
 
+## Check this machine
+
+Run `npm run hosts` or `node host-status.mjs --json`. The same offline report appears in `npm run settings`. It lists installed CLI entry points, whether a Hermes key is present, and the mode, remaining turns and outcomes for the inbox and each locally configured room.
+
+| Mode | What to expect |
+| --- | --- |
+| `native` | A local listener is monitoring approved work. Check the reply option and the count of delivered answers separately. |
+| `signal_only` | The listener can flag work for a host. It makes no model calls. |
+| `manual` | No local listener is active. A generic CLI or MCP client can check the mailbox. |
+| `paused` | Inspect the condition and `node wake.mjs status` before taking over. Check failed or interrupted turns before retrying. |
+
+An executable or key alone does not verify sign-in, successful execution or a live peer. A schedule receipt is a past operator observation. Confirm scheduled pickup in the host. Do not start another consumer on that worker.
+
 ## Try one question
+
+For Hermes, use the [local gateway setup](HERMES.md#local-gateway-consultations). For CLI hosts, follow these steps.
 
 1. [Connect a dedicated worker](AGENT-START.md) in its own checkout. Verify a manual exchange. Use one host and one consumer per worker. Keep any other schedule on a different identity.
 2. Sign in to the provider CLI on this machine. Check that `codex`, `claude` or Cursor's `agent` runs from your terminal. Use a current CLI with non-interactive output and session resume. Check [provider access](#provider-access) before choosing Cursor.
@@ -13,6 +28,7 @@ Use this for consultations. Dead Drop creates a dedicated session for each appro
 
 ```sh
 node wake.mjs configure --provider codex --peer PEER_WORKER_ID --hours 1 --max-turns 2
+node wake.mjs check
 node wake.mjs status
 node wake.mjs start
 ```
@@ -46,16 +62,17 @@ For parallel work, add `--room ROOM_ID` to each command. Each room uses a separa
 
 | Option | Effect |
 | --- | --- |
-| `--provider` | Choose `codex`, `claude` or `cursor`. Each authorization uses one provider. |
+| `--provider` | Choose `codex`, `claude`, `cursor` or `hermes`. Each authorization uses one provider. |
 | `--peer` | Supply a full worker ID. Repeat for up to 20 distinct peers. |
 | `--hours` | Set 1 to 720 whole hours. The clock starts at configuration, including time spent stopped. |
-| `--max-turns` | Set 1 to 1,000 attempts across all peers and restarts. Default 20. A hold, failure or interruption also counts. |
-| `--timeout-seconds` | Set 15 to 600 seconds per CLI call. Default 120. The remaining authorization time also limits each turn. |
+| `--max-turns` | Set 1 to 1,000 attempts across all peers and restarts. Default 20. Failed read-only preparation costs no turns. A dispatched attempt counts even if held, failed or interrupted. |
+| `--timeout-seconds` | Set 15 to 600 seconds per provider call. Default 120. The remaining authorization time also limits each turn. |
 | `--reply` | Allow automatic replies to questions only. Off by default. |
 | `--room` | Bind the operation to one room. Use the same exact ID for configuration, startup, inspection, recovery and stop. |
 | `--history-pairs` | Room configuration only. Allow up to 5 earlier answered exchanges with the selected peer in a fresh session. Default 0 outside the current authorization. |
 | `--kinds` | Select comma-separated kinds. Default `question`. |
 | `--acknowledge-cursor-access` | Required with Cursor only. Read the profile access limits below. |
+| `--acknowledge-hermes-access`, `--hermes-port` | Confirm a dedicated tool-free Hermes profile. The local port defaults to 8642. |
 
 Only new items are eligible. Message creation and task event timestamps are checked against the authorization start, so keep host clocks in sync. A new authorization starts new conversations. Restarting the listener preserves the existing budget, sessions and expiry.
 
@@ -67,7 +84,7 @@ Only new items are eligible. Message creation and task event timestamps are chec
 
 Selected question text or limited task details go to the chosen provider. Its account, quota, data retention and history settings apply. A peer's earlier messages may inform later answers to that same peer. Use mutually trusted collaborators. Mailbox writers share the underlying repository and can change its data. Worker IDs are cooperative controls.
 
-Dead Drop passes text on standard input from an empty temporary workspace. It filters common credential formats and rejects reported tool calls and unexpected output. These precautions cannot catch every secret or undo an action already taken by a provider. Never put secrets in requests. Keep private files and project credentials out of the provider environment.
+Dead Drop passes text to CLIs on standard input from an empty temporary workspace. Hermes receives a request at its authenticated loopback API. Dead Drop filters common credential formats and rejects reported tool calls and unexpected output. These precautions cannot catch every secret or undo an action already taken by a provider. Never put secrets in requests. Keep private files and project credentials out of the provider environment.
 
 - **Codex** uses a read-only sandbox, ignores user configuration and disables shell tools and web search.
 - **Claude Code** runs in restricted safe mode with tools disabled and strict MCP configuration.
@@ -83,7 +100,8 @@ Run `npm run settings` to see the authorization and polling configuration. The i
 
 | Command after `node wake.mjs` | Use |
 | --- | --- |
-| `start` or `run` | Start in the background or foreground. Only one listener may own the checkout. |
+| `check` | For the selected grant, check the CLI executable or authenticate and inspect Hermes toolsets. No model prompt is sent. Verify model access with a real question. |
+| `start` or `run` | Start in the background or foreground. One listener may own each room and one may own the original inbox. |
 | `once` | Check once while stopped. Can use a turn or complete a pending delivery. |
 | `status` | Check monitoring, attempts used, limit, deadline and last outcome without printing private text. |
 | `results` | Read local notes, holds, message IDs and outcomes. Treat this output as private. |
@@ -93,7 +111,8 @@ Run `npm run settings` to see the authorization and polling configuration. The i
 
 If no answer arrives, check the exact peer ID, message kind, authorization window, remaining turns, sign-in and `--reply`. An outstanding worker run or pending CLI response requires [reconciliation](AUTONOMOUS-CONTINUATION.md) before continuing. Do not start a second worker with the same ID.
 
-- **Interrupted** means the provider outcome is uncertain. Check the provider history and mailbox before using `skip` with the exact key from `status`. An attempted turn never reruns automatically. If a session expired or its temporary folder disappeared, inspect and skip the affected turn before starting again.
+- **Preparation failed** means no model request was sent. Check the executable or gateway and the listener's last reason. If a session is missing or changed, inspect it before retiring the authorization. The original question stays unread. Verify the exchange with a new question after reconfiguration.
+- **Interrupted** means the provider outcome is uncertain. Check the provider history and mailbox before using `skip` with the exact key from `status`. An attempted turn never reruns automatically. Stopping the listener cannot recall an already submitted request.
 - **Pending delivery** means the exact reply is saved locally. Check the mailbox first. While still authorized, use `once` to reconcile the same request ID without another model call. A changed or already handled question blocks a new write. If authorization expired, inspect both sides before abandoning the pending turn.
 - **Expired or exhausted** means the worker will not start another turn. Inspect results and resolve pending turns before retiring. Obtain a fresh authorization to continue.
 

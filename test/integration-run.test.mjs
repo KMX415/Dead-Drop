@@ -55,8 +55,10 @@ test('rejects stale digest, unauthorized profile, outside paths and expired leas
 });
 
 test('validation times out and retains failed evidence',async t=>{
-  const f=await fixture(t);f.profile.commands=[{command:process.execPath,args:['-e','setInterval(()=>{},1000)'],timeout_ms:50}];await writeFile(f.profilePath,JSON.stringify(f.profile));
+  // Bound the fixture even if process termination regresses, and detect that case.
+  const f=await fixture(t);f.profile.commands=[{command:process.execPath,args:['-e',"setTimeout(()=>console.error('validation survived timeout'),10000)"],timeout_ms:50}];await writeFile(f.profilePath,JSON.stringify(f.profile));
   const result=await f.invoke(f.manifest([f.one]));assert.equal(result.verdict,'failed');assert.match(result.checks[0].detail,/Timed out/);
+  assert.doesNotMatch(result.checks[0].detail,/validation survived timeout/);
 });
 
 test('interrupted attempt marker prevents blind execution and wrong repository is rejected',async t=>{

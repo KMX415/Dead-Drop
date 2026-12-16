@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { access, lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { gatewayFingerprint, invokeGateway } from './hermes-gateway.mjs';
 
 const windows = process.platform === 'win32';
 const validId = id => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
@@ -26,8 +27,8 @@ function failure(name) {
 function absolute(path) {
   return path && (windows ? /^[a-z]:[\\/]/i.test(path) : isAbsolute(path));
 }
-function executablePaths() {
-  return (process.env.PATH ?? '').split(delimiter).filter(absolute);
+function executablePaths(env = process.env) {
+  return (env.PATH ?? (windows ? env.Path : '') ?? '').split(delimiter).filter(absolute);
 }
 async function executable(name, directories = executablePaths()) {
   for (const dir of directories.filter(absolute)) {
@@ -50,18 +51,41 @@ function environment() {
   return env;
 }
 
+async function cliPaths(provider, env) {
+  const directories = executablePaths(env);
+  if (provider === 'codex' || provider === 'claude') {
+    return {command: await executable(provider + (windows ? '.exe' : ''), directories)};
+  }
+  if (provider !== 'cursor') throw failure('INPUT');
+  if (!windows) return {command: await executable('agent', directories)};
+  if (!absolute(env.SystemRoot)) throw failure('UNAVAILABLE');
+  const command = await executable('powershell.exe', [join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0')]);
+  if (absolute(env.LOCALAPPDATA)) directories.unshift(join(env.LOCALAPPDATA, 'cursor-agent'));
+  return {command, script:await executable('agent.ps1',directories)};
+}
+
+export async function providerAvailability(provider, config, env = process.env) {
+  if (provider === 'hermes') {
+    const fingerprint = gatewayFingerprint(env);
+    return fingerprint && (!config || config.hermesKeyHash === fingerprint) ? 'available' : 'missing_key';
+  }
+  try {
+    await cliPaths(provider, env);
+    return 'available';
+  } catch { return 'unavailable'; }
+}
+
 async function launch(provider, sessionId, cwd) {
+  const {command, script} = await cliPaths(provider, process.env);
   const env = environment();
   const resume = sessionId ? ['--resume', sessionId] : [];
   if (provider === 'codex') {
-    const command = await executable(windows ? 'codex.exe' : 'codex');
     const args = ['exec', '--ignore-user-config', '--strict-config', '--skip-git-repo-check', '--sandbox', 'read-only',
       '--json', '-c', 'model_reasoning_effort="low"', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
       ...(sessionId ? ['resume', sessionId] : []), '-'];
     return { command, args, env };
   }
   if (provider === 'claude') {
-    const command = await executable(windows ? 'claude.exe' : 'claude');
     const args = ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--disable-slash-commands',
       '--tools', '', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--output-format', 'json', ...resume];
     return { command, args, env };
@@ -69,12 +93,7 @@ async function launch(provider, sessionId, cwd) {
   // Scope workspace trust to a checked empty directory. Ask mode still uses the
   // operator's profile and cannot disable that profile's MCP servers per turn.
   const args = ['--mode', 'ask', '--print', '--output-format', 'stream-json', '--workspace', cwd, '--trust', ...resume];
-  if (!windows) return { command: await executable('agent'), args, env };
-  if (!absolute(process.env.SystemRoot)) throw failure('UNAVAILABLE');
-  const command = await executable('powershell.exe', [join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0')]);
-  const directories = executablePaths();
-  if (absolute(process.env.LOCALAPPDATA)) directories.unshift(join(process.env.LOCALAPPDATA, 'cursor-agent'));
-  const script = await executable('agent.ps1', directories);
+  if (!windows) return {command, args, env};
   env.CURSOR_INVOKED_AS = 'agent';
   return { command, args: ['-NoProfile', '-File', script, ...args], env };
 }
@@ -132,28 +151,38 @@ function parse(provider, sessionId, code, stdout, stderr) {
       events.some(e => [e.thread_id, e.session_id, e.sessionId].some(value => value != null && value !== id))) {
     throw failure('SESSION');
   }
-  const text = codex ? events.findLast(e => e.item?.type === 'agent_message')?.item?.text : terminal.result;
+  if (codex && (events[0].type !== 'thread.started' || events.filter(e => e.type === 'thread.started').length !== 1)) {
+    throw failure('SESSION');
+  }
+  const reply = codex && events.findLast(e => e.item?.type === 'agent_message');
+  if (codex && (reply?.type !== 'item.completed' || events.filter(e => e.type === 'turn.started').length !== 1 ||
+      events.indexOf(reply) < events.findIndex(e => e.type === 'turn.started'))) throw failure('OUTPUT');
+  const text = codex ? reply.item.text : terminal.result;
   if (typeof text !== 'string' || !text.trim()) throw failure('OUTPUT');
   return { sessionId: id, text: text.trim() };
 }
 
-export async function invokeProvider({ provider, cwd, prompt, sessionId, signal, timeoutMs = 90000,
-  acknowledgeCursorAccess = false }) {
-  if (!['codex', 'claude', 'cursor'].includes(provider) || typeof cwd !== 'string' || !absolute(cwd) ||
+export async function invokeProvider({ provider, cwd, prompt, sessionId, signal, timeoutMs = 90000, config, env = process.env, beforeDispatch,
+  acknowledgeCursorAccess = false, messageCount }) {
+  if (!['codex', 'claude', 'cursor', 'hermes'].includes(provider) ||
+      (provider !== 'hermes' && (typeof cwd !== 'string' || !absolute(cwd))) ||
       (sessionId != null && !validId(sessionId)) || (signal != null && !(signal instanceof AbortSignal)) ||
       typeof prompt !== 'string' || Buffer.byteLength(prompt) > 65536 || !prompt.trim() ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000) {
     throw failure('INPUT');
   }
   if (signal?.aborted) throw failure('ABORTED');
+  if (provider === 'hermes') return invokeGateway({config,env,sessionId,messageCount,prompt,timeoutMs,signal,beforeDispatch});
   if (provider === 'cursor' && acknowledgeCursorAccess !== true) throw failure('CURSOR_ACCESS');
-  const { command, args, env } = await launch(provider, sessionId, cwd);
+  const { command, args, env: childEnv } = await launch(provider, sessionId, cwd);
   await checkWorkspace(cwd, provider);
+  if (signal?.aborted) throw failure('ABORTED');
+  await beforeDispatch?.();
   if (signal?.aborted) throw failure('ABORTED');
   return new Promise((resolveTurn, reject) => {
     let child;
     try {
-      child = cp.spawn(command, args, { cwd, env, shell: false, windowsHide: true, detached: !windows, stdio: 'pipe' });
+      child = cp.spawn(command, args, { cwd, env:childEnv, shell: false, windowsHide: true, detached: !windows, stdio: 'pipe' });
     } catch { return reject(failure('UNAVAILABLE')); }
     const stdout = [], stderr = [];
     let bytes = 0, done = false;

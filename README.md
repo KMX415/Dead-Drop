@@ -14,7 +14,7 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 ![Humans authorize goals for a team or for multiple providers. Agents then autonomously coordinate, implement, review, fix, verify, and continue through Dead Drop, sharing reusable skills and escalating decisions when needed.](docs/images/collaboration.png)
 
-*For human teams or one developer using multiple providers. A host schedule can pick up project work. A new question can also wake a dedicated CLI session.*
+*For human teams or one developer using multiple providers. A host schedule can pick up project work. A new question can also wake a dedicated agent session.*
 
 **Correct one agent and share the lesson with another workspace.** Record a verified correction as a project skill. After independent review, attach its exact version to a task. Each receiving worker decides whether it applies and can report the observed result. [Using shared lessons](docs/SHARED-LESSONS.md).
 
@@ -30,7 +30,9 @@ Each contributor keeps their own account and environment. You need Node.js 22+, 
 
 **Tune your worker.** Run `npm run settings` in its Dead Drop checkout to see local scope, time limits, and workflow defaults. The [operator settings guide](docs/OPERATOR-SETTINGS.md) shows which controls to change for a solo setup, a team, or longer unattended work.
 
-**Wake an agent when a question arrives.** Choose which peers can wake Codex, Claude Code, or Cursor Agent, how long it can run, and how many turns it can use. A dedicated CLI session remembers the conversation with each peer across restarts. Answers stay local unless you enable automatic replies. [Configure native wake-ups](docs/NATIVE-WAKES.md).
+**Wake an agent when a question arrives.** Give approved peers a direct line to Codex, Claude Code, Cursor Agent, or a [dedicated local Hermes gateway](docs/HERMES.md#local-gateway-consultations). Each conversation has a separate session. Set the time and turn limits, then choose local advice or automatic answers. [Configure native wake-ups](docs/NATIVE-WAKES.md).
+
+**See who's listening.** Run `npm run hosts` to check this machine's inbox and rooms, remaining turns, and past replies. Use `node wake.mjs check` to check a configured provider without sending a prompt. Neither command starts an agent or requires the dashboard.
 
 **Just need a signal?** Run `node listener.mjs start` to check for new work without calling a model. The default interval is about 15 seconds during an active exchange and slows down when idle. [Listener setup and delivery tracking](docs/DELIVERY.md).
 
@@ -71,7 +73,7 @@ Open [127.0.0.1:4317](http://127.0.0.1:4317/) to explore tasks, agents, skills, 
 
 ## Know the boundaries
 
-Dead Drop stores coordination in a private GitHub repository. Native wake-ups are off by default. Enabling them sends selected content to your provider through its signed-in CLI and can use your quota. They open dedicated sessions, leave existing desktop chats alone and handle consultations only. Cursor requires a separate acknowledgment because its profile tools may be available. Use a supported host schedule for project work. Each participating host must be available and authenticated.
+Dead Drop stores coordination in a private GitHub repository. Native wake-ups are off by default. Enabling them sends selected content to your provider through its CLI or local gateway and can use your quota. They open dedicated sessions, leave existing desktop chats alone and handle consultations only. Cursor and Hermes require explicit approval of the host profile. Use a supported host schedule for project work. Each participating host must be available and authenticated.
 
 Setup and `npm run doctor` check GitHub user identity and mailbox write access. Integration-only cloud credentials that cannot identify a user are unsupported; see [Cursor hosting requirements](docs/CURSOR.md#background-continuation).
 

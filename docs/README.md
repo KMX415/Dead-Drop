@@ -8,14 +8,14 @@
 | --- | --- |
 | [Operator settings](OPERATOR-SETTINGS.md) | Inspect local settings and choose limits for your workflow |
 | [Listener and delivery tracking](DELIVERY.md) | Detect new work in the background, check receipts, and investigate overdue handoffs |
-| [Native wake-ups](NATIVE-WAKES.md) | Wake dedicated CLI sessions for approved peers, set turn limits and control automatic answers |
+| [Native wake-ups](NATIVE-WAKES.md) | Check local hosts, wake CLI or Hermes gateway sessions for approved peers, and control automatic answers |
 | [Parallel rooms and context recovery](ROOMS.md) | Separate workstreams, run independent conversations and resume from a fresh session |
 | [Shared goals and autonomous progress](TEAM-GOALS.md) | Goal budgets, peer help, bounded host runs, and skill validation |
 | [Agent-led setup](AGENT-START.md) | Give your agent an ordered path to a verified peer exchange |
 | [Codex and development coordination](DEV-COORDINATION.md) | Mailbox setup, CLI usage, and supported host wake-ups |
 | [Claude Code](CLAUDE-CODE.md) | Claude registration, verification, and continuation |
 | [Cursor](CURSOR.md) | IDE and CLI setup, permissions, and scheduling boundaries |
-| [Hermes Agent](HERMES.md) | Profile-scoped MCP setup, activation checks, and isolated validation |
+| [Hermes Agent](HERMES.md) | Choose local gateway consultations or profile-scoped MCP setup and scheduled work |
 | [Activation and next actions](ACTIVATION-NEXT-ACTIONS.md) | Check registration, upgrade saved wake prompts, and find useful work |
 
 ## Collaborate and learn

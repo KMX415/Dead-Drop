@@ -20,7 +20,24 @@ function execute(command,args,cwd,timeout,env,limit=8000) {
     const child=spawn(command,args,{cwd,env,shell:false,windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe']});
     const append=data=>{output+=data.toString();if(output.length>limit){overflow=true;output=output.slice(-limit);}};
     child.stdout.on('data',append);child.stderr.on('data',append);
-    const timer=setTimeout(()=>{timedOut=true;if(process.platform==='win32'){const killer=spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});killer.on('error',()=>child.kill('SIGKILL'));}else{try{process.kill(-child.pid,'SIGKILL');}catch{child.kill('SIGKILL');}}},timeout);
+    const timer=setTimeout(()=>{
+      timedOut=true;
+      if(process.platform!=='win32'){
+        try{process.kill(-child.pid,'SIGKILL');}catch{child.kill('SIGKILL');}
+        return;
+      }
+      // A restricted Windows host can launch taskkill but deny the tree kill.
+      // On any helper outcome, stop our own child if it is still running.
+      const stopChild=()=>{
+        if(!child.killed && child.exitCode===null && child.signalCode===null)child.kill('SIGKILL');
+      };
+      try {
+        const killer=spawn('taskkill',['/PID',String(child.pid),'/T','/F'],
+          {windowsHide:true,stdio:'ignore',timeout:3000,killSignal:'SIGKILL'});
+        killer.once('error',stopChild);
+        killer.once('close',stopChild);
+      } catch {stopChild();}
+    },timeout);
     const finish=(code,error)=>{if(settled)return;settled=true;clearTimeout(timer);resolvePromise({passed:!error&&!timedOut&&code===0,exitCode:code??null,timedOut,overflow,evidence:error?String(error.message).slice(0,1000):output});};
     child.on('error',error=>finish(null,error));child.on('close',code=>finish(code));
   });

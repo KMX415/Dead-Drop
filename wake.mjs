@@ -6,17 +6,22 @@ import { configureNative, parseNativeOptions, wakeDirectory } from './native-con
 import { roomStore, validateRoomId } from './rooms.mjs';
 import { nativeScope, nativeSummary, openNative, readNative } from './native-wake.mjs';
 import { identity, requestStop, runListener, start } from './listener.mjs';
+import { workerKey } from './listener-core.mjs';
 import { acquireListener, listenerStatus, readJSON, writeJSON } from './listener-state.mjs';
 import { GitHubStore } from './github.mjs';
+import { checkGateway } from './hermes-gateway.mjs';
+import { providerAvailability } from './native-provider.mjs';
 
 const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
 const usage = [
-  'node wake.mjs configure --provider codex|claude|cursor --peer WORKER_ID [--peer WORKER_ID] --hours N',
+  'node wake.mjs configure --provider codex|claude|cursor|hermes --peer WORKER_ID [--peer WORKER_ID] --hours N',
   '  [--kinds question,handoff,review_request,accept_task,review_submission,revise_submission,verify_handoff]',
   '  [--max-turns 20] [--timeout-seconds 120] [--reply]',
   '  Add --room ROOM_ID to every command for a separate room. Configure with --history-pairs 1..5 to share earlier answered exchanges.',
   '  Cursor requires --acknowledge-cursor-access (local files and profile tools may be available).',
-  'node wake.mjs status | run | once | start | stop | results | skip KEY | retire',
+  '  Hermes requires --acknowledge-hermes-access and DEAD_DROP_HERMES_KEY for a dedicated tool-free local gateway [--hermes-port 8642].',
+  'node host-status.mjs [--json]   Inspect local providers, active listeners and remaining limits.',
+  'node wake.mjs check | status | run | once | start | stop | results | skip KEY | retire',
   'node wake.mjs status --rooms   Show all configured room listeners in this checkout.',
   'Configuration alone does not start a model. Only new questions by default. --reply authorizes linked question answers.',
   'See docs/NATIVE-WAKES.md for provider data sharing, limits, and recovery.',
@@ -26,15 +31,24 @@ const configPath = dir => join(dir, 'native-wake.json');
 
 export async function inspectNative(root = runtime, env = process.env, roomId) {
   const directory = wakeDirectory(root, roomId);
-  const listener = await listenerStatus(directory);
-  const monitoring = listener.nativeWake === true;
-  if (!await readJSON(configPath(directory))) return {status:'unset', monitoring, listener:listener.status};
+  const listener = await listenerStatus(directory,{includeBindings:true});
+  if (!await readJSON(configPath(directory))) return {status:'unset', monitoring:false, listener:listener.status};
   const saved = await identity(root, configuredRepo(env));
   const record = await readNative(directory, saved, {roomId});
   const report = nativeSummary(record);
-  if (report.status === 'in_flight' && !monitoring) report.status = 'interrupted';
+  const owner = listener.nativeWake === true && listener.binding === workerKey(saved) &&
+    listener.nativeBinding === record.journal.binding;
+  let scopeMatches = false;
+  try { scopeMatches = listener.messagesOnly === nativeScope(record.config,env); }
+  catch { /* The inspecting process cannot use the authorized tools. */ }
+  const monitoring = owner && scopeMatches && listener.status === 'running' && !listener.reason &&
+    listener.failures === 0 && Number.isSafeInteger(listener.observedAt) && listener.observedAt <= Date.now() &&
+    Number.isSafeInteger(listener.nextCheckAt) && listener.nextCheckAt >= listener.observedAt &&
+    ['configured','in_flight','pending_delivery'].includes(report.status);
+  if (report.status === 'in_flight' && !owner) report.status = 'interrupted';
   const previous = listener.status === 'stopped' ? await readJSON(join(directory,'listener-state.json')) : null;
-  const lastReason = previous?.nativeWake && previous.observedAt >= Date.parse(record.config.startsAt)
+  const lastReason = previous?.nativeWake && previous.binding === workerKey(saved) &&
+    previous.nativeBinding === record.journal.binding && previous.observedAt >= Date.parse(record.config.startsAt)
     ? previous.reason : undefined;
   return {...report, monitoring, listener:listener.status, nextCheckAt:listener.nextCheckAt, reason:listener.reason ?? lastReason};
 }
@@ -53,7 +67,7 @@ export async function manageNative(action, args, {
           await readJSON(join(directory, 'native-wake-state.json')) !== undefined) {
         throw new Error('An authorization or journal already exists. Inspect status and retire it before reconfiguring.');
       }
-      const config = parseNativeOptions(saved, args, now(), roomId);
+      const config = parseNativeOptions(saved, args, now(), roomId, env);
       nativeScope(config, env);
       const base = store ?? new GitHubStore(repo);
       const source = roomId ? roomStore(base,{roomId,agentId:saved.agentId,login:saved.login,requireOpen:true}) : base;
@@ -63,7 +77,7 @@ export async function manageNative(action, args, {
       if (!workers.every(id => state.agents[id]?.id === id && state.agents[id].owner === id.split('/')[0])) {
         throw new Error('Check the exact worker IDs against team_status in this mailbox.');
       }
-      await configureNative(directory, saved, args, {now:now(),roomId});
+      await configureNative(directory, saved, args, {now:now(),roomId,env});
       return nativeSummary(await readNative(directory, saved, {initialize:true,roomId}), now());
     }
     const record = await readNative(directory, saved, {roomId});
@@ -107,6 +121,25 @@ export async function inspectRooms(root = runtime, env = process.env) {
   return rooms;
 }
 
+export async function checkProvider(root = runtime, env = process.env, roomId) {
+  const saved = await identity(root, configuredRepo(env));
+  const record = await readNative(wakeDirectory(root,roomId),saved,{roomId});
+  nativeScope(record.config,env);
+  const {provider,status} = nativeSummary(record);
+  const result = {provider, authorization:status, modelCalled:false};
+  if (status !== 'configured') return {...result,check:'inactive'};
+  if (provider === 'hermes') {
+    try {
+      await checkGateway(record.config,env);
+      return {...result,check:'gateway_authenticated',enabledToolsets:0};
+    } catch (error) {
+      if (error.code?.startsWith('PROVIDER_')) throw new Error(error.message);
+      throw new Error('Could not check the dedicated Hermes gateway.');
+    }
+  }
+  return {...result,check:'executable',availability:await providerAvailability(provider,record.config,env)};
+}
+
 async function main([action, ...args]) {
   if (action === '--help') return console.log(usage);
   if (action === 'status' && args.length === 1 && args[0] === '--rooms') return print(await inspectRooms());
@@ -117,6 +150,11 @@ async function main([action, ...args]) {
   if (['configure','skip','retire'].includes(action)) return print(await manageNative(action,args,{roomId}));
   if (args.length) throw new Error(usage);
   if (action === 'stop') return print(await requestStop(directory,{nativeOnly:true}));
+  if (action === 'check') {
+    const result = await checkProvider(runtime,process.env,roomId);
+    if (result.check === 'inactive' || result.availability === 'unavailable') process.exitCode = 1;
+    return print(result);
+  }
   if (action === 'status') return print(await inspectNative(runtime,process.env,roomId));
   if (action === 'results') {
     const {journal} = await readNative(directory, await identity(runtime, configuredRepo()), {roomId});

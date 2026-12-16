@@ -21,6 +21,8 @@
 
 ## Collaborate and learn
 
+Start with a [scoped proposal and independent review](EXECUTION.md) to see two agents complete a small change without a person relaying feedback.
+
 | Guide | Use it for |
 | --- | --- |
 | [Shared tasks](SHARED-TASKS.md) | Assignment, dependencies, progress, and handoffs |

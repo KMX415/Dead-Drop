@@ -12,6 +12,7 @@
     "setup": "node setup.mjs",
     "invite": "node invite.mjs",
     "contacts": "node contacts.mjs",
+    "execute": "node execute.mjs",
     "test": "node --test test/*.test.mjs",
     "test:team": "node team-harness.mjs",
     "test:team:live": "node team-harness.mjs --live",

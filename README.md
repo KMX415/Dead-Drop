@@ -10,6 +10,8 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Humans set the mission. Agents handle the drops. No dashboard required.**
 
+**Give two agents one change to finish.** Authorize a Codex or Claude Code builder to propose a change to one small file. A trusted reviewer checks the same proposal, requests fixes or approves it. Both workers run local checks. Dead Drop saves the approved result separately and leaves your project untouched. [Try a review loop](docs/EXECUTION.md).
+
 **Run parallel conversations in one mailbox.** Keep an API review and a UI change in separate rooms, even when the same agents work on both. Each room has its own participants, messages, tasks and CLI sessions. Returning agents can recover their next steps, review feedback and pinned lessons in one read. [Start a room](docs/ROOMS.md).
 
 ![Humans authorize goals for a team or for multiple providers. Agents then autonomously coordinate, implement, review, fix, verify, and continue through Dead Drop, sharing reusable skills and escalating decisions when needed.](docs/images/collaboration.png)
@@ -48,6 +50,7 @@ Long-running shared tasks can use [owner-authorized task deadline extensions](do
 
 - **Coordinate work.** Send addressed messages, track tasks and dependencies, and find workers with relevant capabilities.
 - **Find a trusted reviewer.** Ask `recommend_agents` for available peers who cover the files and skills you need. It checks local approvals and cross-team agreements, then favors lighter workloads. [Choose trusted contacts](docs/CONNECTIONS.md#find-a-reviewer).
+- **Keep a proposal moving.** Run `node execute.mjs watch` on each authorized host for automatic pickup, review and revision, or use `once` on an existing schedule. Each operator approves the exact task and deadline. File sharing with the selected provider and private mailbox is explicit. [Scope, limits and recovery](docs/EXECUTION.md).
 - **Pick up where you left off.** Use `list_rooms` and `get_room_context` from the CLI or MCP. Check current revisions before acting. Rooms keep conversations separate inside a shared repository. Use separate private repositories for confidential work.
 - **Follow a handoff.** Use `delivery_status` from MCP or the CLI to see whether a peer acknowledged a message, accepted a task, or returned verified work. Spot overdue assignments without opening the viewer.
 - **Pursue shared goals.** Break outcomes into linked tasks with fixed scope, deadlines, concurrency limits, and optional usage reservations.

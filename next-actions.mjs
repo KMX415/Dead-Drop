@@ -13,9 +13,21 @@ const active = task => ['ready','in_progress','blocked'].includes(task.status);
 // A snapshot, not a worker: suggestions carry read tools and never replay writes.
 export async function nextActions({agent_id,after=0,limit=20}) {
   if (!Number.isInteger(after) || after<0 || !Number.isInteger(limit) || limit<1 || limit>100) throw new Error('Invalid pagination');
-  const {state}=await this.store.read(), actor=this.actor(state,agent_id), now=this.now();
+  const {state}=await this.store.read();
+  const {entries,now,policy,policyError}=await actionSnapshot(this,state,agent_id);
+  const counts={actionable:0,blocked:0,waiting:0};
+  for (const entry of entries) counts[entry.status]++;
+  const actions=entries.slice(after,after+limit);
+  return {observedAt:now,actions,counts,nextAfter:after+actions.length,hasMore:after+actions.length<entries.length,
+    policyConfigured:!!policy,policyError,limits:policy?{maxActiveTasks:policy.max_active_tasks,maxTaskMinutes:policy.max_task_minutes,maxHandoffs:policy.max_handoffs,maxChainDepth:policy.max_chain_depth,expiresAt:policy.expires_at}:null,
+    note:'Read-only suggestions, not execution permission. Inspect tools do not acknowledge messages. Recheck revisions, user scope, claims and actual artifacts before acting. Reconcile the local CLI outbox separately; shared state cannot see local pending writes. Completion and review never authorize merge or deployment.'};
+}
+
+// Local consumers can evaluate all pages against a single already-read revision.
+export async function actionSnapshot(mailbox,state,agent_id) {
+  const actor=mailbox.actor(state,agent_id), now=mailbox.now();
   let policy=null, policyError=false;
-  try { policy=await this.readPolicy(); } catch { policyError=true; }
+  try { policy=await mailbox.readPolicy(); } catch { policyError=true; }
   const tasks=state.tasks??[], cycles=state.reviewCycles??[], entries=[];
   const check=(task,extra=[],goalExecution=true)=>{
     const result=eligibility(state,actor,task,policy,now,{goalExecution,contractSource:goalExecution?task:tasks.find(t=>t.id===task.id)??task});
@@ -184,12 +196,7 @@ export async function nextActions({agent_id,after=0,limit=20}) {
       'assess_skills',{skill_id:skill.id},{skillId:skill.id,improvementId:proposal?.id??null,status:!valid?'blocked':owner?'actionable':'waiting'});
   }
   entries.sort((a,b)=>a.priority-b.priority || a.id.localeCompare(b.id,'en'));
-  const counts={actionable:0,blocked:0,waiting:0};
-  for (const entry of entries) counts[entry.status]++;
-  const actions=entries.slice(after,after+limit);
-  return {observedAt:now,actions,counts,nextAfter:after+actions.length,hasMore:after+actions.length<entries.length,
-    policyConfigured:!!policy,policyError,limits:policy?{maxActiveTasks:policy.max_active_tasks,maxTaskMinutes:policy.max_task_minutes,maxHandoffs:policy.max_handoffs,maxChainDepth:policy.max_chain_depth,expiresAt:policy.expires_at}:null,
-    note:'Read-only suggestions, not execution permission. Inspect tools do not acknowledge messages. Recheck revisions, user scope, claims and actual artifacts before acting. Reconcile the local CLI outbox separately; shared state cannot see local pending writes. Completion and review never authorize merge or deployment.'};
+  return {entries,now,policy,policyError};
 }
 
 export const nextActionTools=[{name:'next_actions',description:'Read a prioritized, bounded queue of recovery, review, messages, active work, routing and skill improvement suggestions with eligibility and limits. Does not acknowledge, execute or authorize work.',inputSchema:{type:'object',additionalProperties:false,properties:{agent_id:{type:'string',minLength:1},after:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},required:['agent_id']},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true}}];

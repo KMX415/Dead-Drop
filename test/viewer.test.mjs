@@ -66,6 +66,7 @@ test('API exposes only mapped history and useful agent labels without writing ma
     messages: [{
       id: 'message-1', sequence: 7, from: 'alice/id', to: 'bob', kind: 'question',
       body: 'Please review', createdAt: 1_700_000_000_000, replyTo: null,
+      delivery: {status:'acknowledged', group:true, acknowledgedCount:1, attention:null},
       fromLabel: 'Renderer (alice)', toLabel: 'bob (all registered workers)',
     }],
   });
@@ -188,6 +189,19 @@ test('malformed history fails visibly without exposing record contents', async t
   const response = await request(server, { path: '/api/messages' });
   assert.equal(response.status, 503);
   assert.doesNotMatch(response.text, /sensitive-id|sensitive body|Malformed/);
+});
+
+test('message and task receipts are projected independently for the two viewer endpoints', async t => {
+  const state = {agents:{}, messages:[], tasks:[null]};
+  const server = await start({store:{repo:'x/y', read:async () => ({state})},cacheMs:0});
+  t.after(() => server.close());
+  const status = async path => (await request(server, {path:'/api/' + path})).status;
+  assert.equal(await status('messages'), 200);
+  assert.equal(await status('dashboard'), 503);
+  state.tasks = [];
+  state.messages = [null];
+  assert.equal(await status('dashboard'), 200);
+  assert.equal(await status('messages'), 503);
 });
 
 test('listenViewer always binds loopback and accepts ephemeral port zero', async t => {

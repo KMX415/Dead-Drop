@@ -107,7 +107,10 @@ export async function decodeSnapshot(manifest, load) {
 export class SegmentedStorage {
   constructor(store,branch,file) {this.store=store;this.branch=branch;this.file=file;this.cache=new Map();this.cacheBytes=0;}
   async head() {return (await this.store.api(`repos/${this.store.repo}/git/ref/heads/${this.branch}`)).object.sha;}
-  async privateRepo() {if(!(await this.store.api(`repos/${this.store.repo}`)).private)throw new Error('Mailbox disabled: repository is no longer private');}
+  async privateRepo() {
+    const repo = await this.store.api(`repos/${this.store.repo}`);
+    if (repo?.private !== true) throw new Error('Mailbox disabled: repository is no longer private');
+  }
   remember(digest,text) {
     if(this.cache.has(digest))return;
     while(this.cacheBytes+bytes(text)>SNAPSHOT_BYTES && this.cache.size) {

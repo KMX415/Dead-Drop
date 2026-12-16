@@ -1,3 +1,4 @@
+import { listenerOptions } from './listener-core.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { validateRepo, validateWorker } from './config.mjs';
@@ -44,7 +45,8 @@ export async function inspectSettings(dir = runtime, env = process.env, now = Da
       tool, field, defaultValue, minimum:schema[field].minimum, maximum:schema[field].maximum,
     }));
   });
-  return {repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
+  const listener = listenerOptions(await localFile(dir,'listener.json'));
+  return {listener,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
     tools:normalizeAllowedTools(env.DEAD_DROP_TOOLS), policy, workflows};
 }
 
@@ -57,6 +59,9 @@ function display(report) {
     'Workflow defaults (set on the named tool when starting the work):',
     ...report.workflows.map(w => '  ' + w.tool + '.' + w.field + ': ' + w.defaultValue +
       (w.minimum !== undefined && w.maximum !== undefined ? ' (' + w.minimum + ' to ' + w.maximum + ')' : '')),
+    'Optional local listener (runtime/listener.json): ' + report.listener.preset +
+      ', active ' + report.listener.activeSeconds + 's, idle ' + report.listener.idleSeconds + 's',
+    'Check listener status: node listener.mjs status',
     'Wake frequency: inspect the schedule in each agent host.',
     'Choose settings for your use case: docs/OPERATOR-SETTINGS.md',
   ];

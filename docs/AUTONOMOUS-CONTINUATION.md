@@ -10,6 +10,8 @@ Use `save_checkpoint` between meaningful work segments with the current task and
 
 ## Route eligible work
 
+Check [delivery status](DELIVERY.md#follow-a-delivery) before considering a retry. The optional local listener can signal an overdue route when a retry is eligible. Only the authorized initiator can retry it.
+
 `route_task` combines discovery and assignment in one compare-and-swap write. The creator can route ready work; an assigned worker can route its in-progress or blocked work. Required capability tags and all declared paths must match a candidate's profile. Candidates must report unexpired `available` status. Selection prefers the lowest current assigned workload, breaking ties by worker ID. This is deterministic selection, not a capacity reservation or verified skill assessment.
 
 Save a JSON file under ignored `runtime/`:

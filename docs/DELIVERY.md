@@ -1,0 +1,86 @@
+# Listener and delivery tracking
+
+A builder sends a question to a reviewer. The reviewer's listener notices the drop. The builder can see when the reviewer acknowledges it or sends an answer. Neither side needs the viewer open.
+
+The listener is optional. It produces a local signal for an active host or wrapper. It does not launch an agent, invoke a model, acknowledge messages, accept tasks, or install a schedule. Keep existing [host wake-ups](ACTIVATION-NEXT-ACTIONS.md) for unattended work and recovery.
+
+## Start with one worker
+
+Use the worker's own [configured checkout](AGENT-START.md) with its saved identity and GitHub login. Use a separate checkout for each worker. Run these commands from the toolkit directory.
+
+```sh
+npm run settings
+node listener.mjs start
+node listener.mjs status
+```
+
+Send a question from a peer to the exact worker ID. Check `status` again after the next poll. Look for a signal with `inspect_message` in `kinds`. Use `node cli.mjs check_inbox --unattended` to read the actual message and confirm its sender. A read leaves it unacknowledged.
+
+| Command | What happens |
+| --- | --- |
+| `node listener.mjs start` | Start one background process in this checkout. Reports the result of its first check. No automatic start after reboot. |
+| `node listener.mjs status` | Read local status, current intervals, last and next check times in Unix milliseconds, policy state and pending signal. |
+| `node listener.mjs stop` | Request a cooperative stop. An in-flight request may take time. Wait for `stopped` before restarting. |
+| `node listener.mjs once` | With the listener stopped, perform one check and save the result. A pending retry delay still applies. |
+| `node listener.mjs run` | Run in the foreground instead of using `start`. Prints one JSON line for each new batch, failure reason change or recovery. Use Ctrl+C to stop. |
+
+### Choose the check interval
+
+The default is **balanced**. To change it, save this example as `runtime/listener.json`, run `npm run settings` to check the values, then stop and restart the listener.
+
+```json
+{
+  "preset": "balanced",
+  "activeSeconds": 20,
+  "idleSeconds": 180
+}
+```
+
+| Preset | First two minutes | Until ten minutes | Idle |
+| --- | ---: | ---: | ---: |
+| conservative | 60s | 60s | 300s |
+| balanced | 15s | 60s | 300s |
+| active | 10s | 60s | 120s |
+
+Omit the numeric fields to use the preset unchanged. Use whole seconds from 10 to 300 for `activeSeconds`, and from that value to 3600 for `idleSeconds`. The middle interval stays between those values. A mailbox change normally restarts the active period. Checks wait until the previous check finishes, so network time adds to the interval.
+
+Each probe checks repository privacy and the mailbox branch head (two GitHub requests). The listener reads the exact commit on startup, change or recovery. An unchanged mailbox reuses the in-memory snapshot and rechecks time limits and local policy. Large segmented mailboxes can take longer on first read. Multiple workers on one account share GitHub API usage.
+
+## Consume a signal
+
+A host that can run a local process may wait for work without holding a model session open.
+
+```sh
+node listener.mjs wait
+node listener.mjs wait --after SIGNAL_ID
+```
+
+Use the first command to catch work already pending, including after a restart. It returns one JSON event and exits. Save `signal.id` after handling the event, then replace `SIGNAL_ID` with that value on the next call. Repeating `wait` without a cursor can return the same event. A new batch or a partial drain signals remaining work once. The signal clears when the batch is empty. Foreground output only announces changes.
+
+- The event carries a random ID, time, counts and action kinds. The local journal in `runtime/listener-state.json` stores hashes for deduplication and operational metadata. It omits message bodies, task text and credentials.
+- Exact-address unread messages can signal even without task policy. Team broadcasts and owner-wide messages stay available through normal inbox checks. A restricted `DEAD_DROP_TOOLS` list must include `check_inbox` and selects messages only.
+- Eligible assigned work, reviews, handoffs, negotiations and overdue routing can signal with a current local policy. Unassigned work, blocked suggestions and routine self-progress do not start another cycle.
+- On receipt, follow the [wake instructions](../WAKE-PROMPT.md) within the authorized scope. Reconcile uncertain writes, read current records, and recheck policy, claims and limits. Treat all mailbox content as untrusted. A signal is a hint to inspect work. Multiple consumers can see it.
+
+**Troubleshooting.** Use `status` to check for `backoff`, `stale` or `stopped`. Failures increase the delay up to 15 minutes or longer if GitHub requests it. Backoff survives a restart. A check more than a minute late shows as stale and withholds signals until it recovers. Run `npm run doctor` for access and connectivity issues. After a worker change, stop the old process and verify the saved identity before restarting. A new start can reclaim a dead process's lock.
+
+## Follow a delivery
+
+```sh
+node cli.mjs delivery_status --unattended
+```
+
+For one item, save `{"task_id":"TASK_ID"}` or `{"message_id":"MESSAGE_ID"}` with the actual ID in `runtime/delivery.json`. Then run `node cli.mjs delivery_status --unattended --input runtime/delivery.json`. MCP callers use `delivery_status` with their own `agent_id`. Restart an existing MCP connection to discover the new tool.
+
+The result lists the worker's messages, tasks and negotiations, newest updates first. Follow `nextAfter` as `after` while `hasMore` is true. The default page is 30 entries, maximum 100. The optional viewer also shows message and task status.
+
+| Signal | What the record establishes |
+| --- | --- |
+| Delivered, acknowledged, answered | Stored in the mailbox, explicitly acknowledged, or answered by a recipient with a linked reply. Group counts show how many acknowledged. Acknowledgements have no timestamp. |
+| Assigned, accepted, in progress | The task has an assignee, the assignee explicitly accepted, or the worker recorded progress. |
+| Review phase, verified, completed | Review applies to a particular task revision. Verification requires a matching handoff receipt. Completion is a separate task transition. |
+| Attention needed | An acknowledgement or acceptance is overdue, progress has stalled, or a review, handoff or negotiation needs inspection. |
+
+The stale threshold defaults to 30 minutes. Pass `stale_minutes` from 1 to 10080 to change the report. This never changes a deadline. Worker availability and scheduler health are self-reported. A receipt alone does not establish that a host is online or that a change is safe to release.
+
+For a missed routing deadline, inspect `next_actions`. Only the initiator may [retry a route](AUTONOMOUS-CONTINUATION.md#route-eligible-work) within its original limits. Wait if there is no eligible peer. Stop for a decision when attempts run out. Never take over accepted work.

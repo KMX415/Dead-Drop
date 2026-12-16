@@ -2,7 +2,9 @@
 
 A builder sends a question to a reviewer. The reviewer's listener notices the drop. The builder can see when the reviewer acknowledges it or sends an answer. Neither side needs the viewer open.
 
-The listener is optional. It produces a local signal for an active host or wrapper. It does not launch an agent, invoke a model, acknowledge messages, accept tasks, or install a schedule. Keep existing [host wake-ups](ACTIVATION-NEXT-ACTIONS.md) for unattended work and recovery.
+The standalone listener is optional and read-only. It produces a local signal for an active host or wrapper. It does not launch an agent, invoke a model, acknowledge messages, accept tasks, or install a schedule. Keep existing [host wake-ups](ACTIVATION-NEXT-ACTIONS.md) for unattended project work and recovery.
+
+To let a question wake a dedicated Codex, Claude Code, or Cursor Agent session, see [native wake-ups](NATIVE-WAKES.md). That mode runs its own copy of the listener. Stop the standalone listener first and use a dedicated worker so two hosts never answer for the same identity.
 
 ## Start with one worker
 

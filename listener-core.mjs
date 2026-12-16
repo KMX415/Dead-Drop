@@ -70,7 +70,7 @@ export function createListener({mailbox, saved, options = listenerOptions(), mes
       keys: [...pending], signal, failures, ...fields};
   }
 
-  return async function check() {
+  return async function check(onSnapshot) {
     if (retryAt > now()) {
       return result(0, {failures: Math.max(failures, 1), reason, nextCheckAt: retryAt});
     }
@@ -101,6 +101,8 @@ export function createListener({mailbox, saved, options = listenerOptions(), mes
       failures = 0;
       retryAt = 0;
       const policy = policyError ? 'invalid' : policyExpired ? 'expired' : policyConfigured ? 'configured' : 'absent';
+      // Optional local observer. Keep the snapshot out of the persistent journal.
+      onSnapshot?.(snapshot);
       return result(interval(options, now() - activeAt), {counts, policy, refresh, changed});
     } catch (error) {
       // Don't deliver from cached context after an outage or access change.

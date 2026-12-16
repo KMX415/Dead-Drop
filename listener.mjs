@@ -15,7 +15,7 @@ const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
 const usage = 'Usage: node listener.mjs start | run | once | status | stop | wait [--after SIGNAL_ID]';
 const print = data => console.log(JSON.stringify(data));
 
-async function identity(directory, repo) {
+export async function identity(directory, repo) {
   const saved = await readJSON(join(directory, 'mailbox-worker.json'));
   if (!saved) throw new Error('Run authorized Dead Drop setup first. Listener requires a saved worker.');
   validateWorker(saved, repo, saved.login);
@@ -30,7 +30,7 @@ function messageScope(env) {
   return tools !== null;
 }
 
-export async function runListener({directory = runtime, store = new GitHubStore(), env = process.env,
+export async function runListener({directory = runtime, store = new GitHubStore(), env = process.env, openConsumer,
   once = false, emit = print, ready, signal, readRepo = () => configuredRepo(env)} = {}) {
   const saved = await identity(directory, store.repo);
   const messagesOnly = messageScope(env);
@@ -40,25 +40,50 @@ export async function runListener({directory = runtime, store = new GitHubStore(
   const lock = await acquireListener(directory);
   const stopPath = join(directory, lock.name + '.stop');
   const journal = join(directory, 'listener-state.json');
-  const stopping = async () => signal?.aborted || await readJSON(stopPath);
+  let consumer;
+  const stopping = async () => signal?.aborted || consumer?.expired() || await readJSON(stopPath);
   async function checkBinding() {
     const current = await identity(directory, readRepo());
     if (workerKey(current) !== workerKey(saved)) throw new Error('Saved worker changed. Restart the listener.');
   }
   try {
+    consumer = await openConsumer?.({directory, saved, mailbox, env, messagesOnly, stopping, checkBinding});
     const previous = await readJSON(journal);
     const check = createListener({mailbox, saved, messagesOnly, options, previous});
     let started = false;
     let lastFailure;
     while (!await stopping()) {
       await checkBinding();
-      const data = await check();
+      let snapshot;
+      const data = await check(state => { snapshot = state; });
       if (await stopping()) break;
       await checkBinding();
-      await writeJSON(journal, {...data, run: lock.name, options});
+      await writeJSON(journal, {...data, run: lock.name, options, nativeWake: !!consumer});
       const status = await listenerStatus(directory);
       if (!started) ready?.(status);
       started = true;
+      if (consumer && !data.failures) {
+        let outcome;
+        try {
+          outcome = await consumer.consume(snapshot, data.signal);
+        } catch (error) {
+          // Background stderr is discarded. Leave a content-free diagnostic
+          // even if a connection fails before a turn reaches the native journal.
+          await writeJSON(journal, {...data, run:lock.name, options, nativeWake:true,
+            reason:'Native wake paused. Review wake status and results, then check access with npm run doctor.'});
+          throw error;
+        }
+        if (outcome) {
+          emit(outcome);
+          if (outcome.event.startsWith('waiting_for_')) {
+            data.reason = outcome.event === 'waiting_for_worker'
+              ? 'Reconcile the unfinished worker run.' : 'Inspect the pending CLI reply before continuing.';
+            status.reason = data.reason;
+            await writeJSON(journal, {...data, run:lock.name, options, nativeWake:true});
+          }
+        }
+        if (!once && consumer.finished()) break;
+      }
       if (once) {
         const {pid, nextCheckAt, ...observation} = status;
         return {...observation, status: data.failures ? 'backoff' : 'checked'};
@@ -78,16 +103,20 @@ export async function runListener({directory = runtime, store = new GitHubStore(
   }
 }
 
-export async function requestStop(directory = runtime) {
+export async function requestStop(directory = runtime, {nativeOnly = false} = {}) {
   const owner = await listenerOwner(directory);
   if (!owner?.running) return {status: 'stopped'};
+  if (nativeOnly) {
+    const journal = await readJSON(join(directory, 'listener-state.json'));
+    if (journal?.run !== owner.name || !journal?.nativeWake) throw new Error('No active native wake in this checkout');
+  }
   await writeJSON(join(directory, owner.name + '.stop'), true);
   return {status: 'stopping', pid: owner.pid};
 }
 
-function start() {
+export function start(moduleUrl = import.meta.url) {
   return new Promise((resolve, reject) => {
-    const child = fork(fileURLToPath(import.meta.url), ['run'], {
+    const child = fork(fileURLToPath(moduleUrl), ['run'], {
       detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execArgv: [],
     });
     child.once('error', reject);

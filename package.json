@@ -15,6 +15,7 @@
     "test:team:live": "node team-harness.mjs --live",
     "smoke": "node smoke.mjs",
     "listener": "node listener.mjs",
+    "wake": "node wake.mjs",
     "settings": "node settings.mjs",
     "doctor": "node doctor.mjs",
     "activate": "node activation.mjs",

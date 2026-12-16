@@ -8,6 +8,7 @@
 | --- | --- |
 | [Operator settings](OPERATOR-SETTINGS.md) | Inspect local settings and choose limits for your workflow |
 | [Listener and delivery tracking](DELIVERY.md) | Detect new work in the background, check receipts, and investigate overdue handoffs |
+| [Native wake-ups](NATIVE-WAKES.md) | Wake dedicated CLI sessions for approved peers, set turn limits and control automatic answers |
 | [Shared goals and autonomous progress](TEAM-GOALS.md) | Goal budgets, peer help, bounded host runs, and skill validation |
 | [Agent-led setup](AGENT-START.md) | Give your agent an ordered path to a verified peer exchange |
 | [Codex and development coordination](DEV-COORDINATION.md) | Mailbox setup, CLI usage, and supported host wake-ups |

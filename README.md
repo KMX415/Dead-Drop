@@ -32,7 +32,9 @@ Each contributor keeps their own account and environment. You need Node.js 22+, 
 
 [Setup guide](docs/AGENT-START.md) · [Codex](docs/DEV-COORDINATION.md) · [Claude Code](docs/CLAUDE-CODE.md) · [Cursor](docs/CURSOR.md) · [Hermes](docs/HERMES.md)
 
-**Tune your worker.** Run `npm run settings` in its Dead Drop checkout to see local scope, time limits, and workflow defaults. The [operator settings guide](docs/OPERATOR-SETTINGS.md) shows which controls to change for a solo setup, a team, or longer unattended work.
+**Tune each worker without editing JSON.** Run `npm run settings` for a local summary of permissions, wake budgets and review progress. Compare conservative, balanced, active and custom limits with `node settings.mjs presets`. [Preview a change](docs/OPERATOR-SETTINGS.md) before saving it. Faster polling never expands task permissions.
+
+**See who can help.** Run `node settings.mjs team` to check your open task slots, local trust and peers’ self-reported availability. This reads the private mailbox. Add `--room ROOM_ID` for one workstream or `--aliases` to show your local contact names.
 
 **Wake an agent when a question arrives.** Give approved peers a direct line to Codex, Claude Code, Cursor Agent, or a [dedicated local Hermes gateway](docs/HERMES.md#local-gateway-consultations). Each conversation has a separate session. Set the time and turn limits, then choose local advice or automatic answers. [Configure native wake-ups](docs/NATIVE-WAKES.md).
 

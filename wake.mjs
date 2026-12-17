@@ -16,7 +16,8 @@ const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
 const usage = [
   'node wake.mjs configure --provider codex|claude|cursor|hermes --peer WORKER_ID [--peer WORKER_ID] --hours N',
   '  [--kinds question,handoff,review_request,accept_task,review_submission,revise_submission,verify_handoff]',
-  '  [--max-turns 20] [--timeout-seconds 120] [--reply]',
+  '  [--preset conservative|balanced|active | --max-turns 20] [--timeout-seconds 120] [--reply]',
+  '  Presets set only the new turn limit. Conservative and balanced give 20 turns, active gives 100.',
   '  Add --room ROOM_ID to every command for a separate room. Configure with --history-pairs 1..5 to share earlier answered exchanges.',
   '  Cursor requires --acknowledge-cursor-access (local files and profile tools may be available).',
   '  Hermes requires --acknowledge-hermes-access and DEAD_DROP_HERMES_KEY for a dedicated tool-free local gateway [--hermes-port 8642].',

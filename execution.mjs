@@ -12,6 +12,31 @@ import {digest,inspectPlan,scoped,taskDigest,validateJob,requireThat} from './ex
 import {runCycle} from './execution-cycle.mjs';
 
 const terminal = new Set(['held','expired','stopped','completed']);
+// Status is displayed offline, before the normal execution guards run.
+// Treat journal fields as untrusted even when the immutable plan matches.
+const reasons = {
+  waiting: ['authorized','awaiting_assignment','awaiting_acceptance','awaiting_submission','awaiting_revision',
+    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder'],
+  progress: ['accepted','routed','repair_validation','review_requested','changes_requested'],
+  completed: ['proposal_approved','review_approved','delivery_accepted'],
+  held: ['provider_requested_decision','validation_budget','review_budget','invalid_submission','review_cancelled',
+    'review_exhausted','task_unavailable','unexpected_review_phase','turn_budget','delivery_budget',
+    'unknown_provider_outcome','operator_review_required','invalid_provider_input'],
+  expired: ['deadline'],
+  stopped: ['operator_stop'],
+};
+function validateProgress(j) {
+  const c=j.config;
+  const routing=c.role==='dispatcher';
+  const integer=(value,min,max)=>Number.isSafeInteger(value) && value>=min && value<=max;
+  requireThat(['builder','reviewer','dispatcher'].includes(c.role) &&
+    typeof j.status==='string' && Object.hasOwn(reasons,j.status) && reasons[j.status].includes(j.reason) &&
+    (routing ? j.turns===0 && j.round===0 && c.maxTurns===undefined && c.maxRounds===undefined :
+      integer(c.maxTurns,1,20) && integer(c.maxRounds,1,5) &&
+      integer(j.turns,0,c.maxTurns) && integer(j.round,0,c.maxRounds)) &&
+    (j.approvedHash===undefined || typeof j.approvedHash==='string' && /^[a-f0-9]{64}$/.test(j.approvedHash)),
+    'Invalid execution progress. Inspect the saved journal.');
+}
 const root = directory => join(directory,'execution');
 async function active(directory) {
   const folder=root(directory);
@@ -21,6 +46,7 @@ async function active(directory) {
   const file=join(folder,pointer.id+'.json');
   const journal=await localRecord(file);
   requireThat(journal?.id===pointer.id && binding(journal)===pointer.binding,'Execution authorization changed');
+  validateProgress(journal);
   return {file,journal,stop:join(folder,pointer.id+'.stop')};
 }
 const binding = j=>digest([j.id,j.config,j.login,j.taskHash,j.sourceHash,j.confirm,j.initialRevision,j.initialAssignee]);
@@ -30,8 +56,15 @@ function view(j) {
     ...(j.approvedHash && {output:'runtime/execution/'+j.id+'.approved.json'})};
 }
 export async function executionStatus(directory,at=Date.now()) {
-  const job=await active(directory);
-  if(!job)return {status:'unset'};
+  let job;
+  try {
+    job=await active(directory);
+    if(!job)return {status:'unset'};
+    const saved=await localRecord(join(directory,'mailbox-worker.json'));
+    const {config,login}=job.journal;
+    if(!saved || saved.repo!==config.repo || saved.agentId!==config.agentId || saved.login!==login)
+      return {status:'different_scope'};
+  } catch {return {status:'invalid_state'};}
   const report=view(job.journal);
   if(!terminal.has(report.status)) {
     if(await localRecord(job.stop))return {...report,status:'stopped',reason:'operator_stop'};

@@ -13,7 +13,12 @@ import { GitHubStore } from './github.mjs';
 const runtimePath = fileURLToPath(new URL('./runtime/', import.meta.url));
 const messageKinds = ['question', 'handoff', 'review_request'];
 const eventKinds = ['accept_task', 'review_submission', 'revise_submission', 'verify_handoff'];
-const usage = 'Usage: node contacts.mjs list | approve --input FILE [--replace REVISION] | revoke --peer ID';
+const usage = [
+  'Usage: node contacts.mjs list | revoke --peer ID',
+  '  node contacts.mjs approve --peer ID --alias NAME --kind KIND [--path PATH] --delegate true|false --wake true|false --expires-at UTC [--replace REVISION]',
+  '  node contacts.mjs approve --input FILE [--replace REVISION]',
+  'Repeat --kind and --path for additional values. Both permissions must be explicit.',
+].join('\n');
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -124,8 +129,7 @@ export function contactReader(repo, login, directory = runtimePath) {
   };
 }
 
-function approval(path, worker) {
-  const input = parse(readLocal(path, 'approval input'), 'approval input');
+function approval(input, worker) {
   exact(input, ['peer_id', 'alias', 'kinds', 'paths', 'expires_at', 'delegate', 'wake'], 'approval');
   const {peer_id: peerId, alias, kinds, paths, expires_at, delegate, wake} = input;
   assert(typeof expires_at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(expires_at),
@@ -168,20 +172,32 @@ function replaceFile(path, doc) {
 }
 
 function argumentsFor([action, ...args]) {
-  const options = {input: {type: 'string'}, replace: {type: 'string'}, peer: {type: 'string'}};
+  const single = {type:'string'}, repeated = {type:'string',multiple:true};
+  const options = {input:single, replace:single, peer:single, alias:single, kind:repeated,
+    path:repeated, delegate:single, wake:single, 'expires-at':single};
   const {values, tokens} = parseArgs({args, options, tokens: true});
-  assert(tokens.length === Object.keys(values).length && (
-    (action === 'list' && !tokens.length) ||
-    (action === 'approve' && values.input && values.peer === undefined) ||
-    (action === 'revoke' && values.peer && tokens.length === 1)), usage);
-  return {action, ...values};
+  const count = Object.values(values).reduce((n,v) => n + (Array.isArray(v) ? v.length : 1), 0);
+  assert(tokens.length === count, usage);
+  if (action === 'list' && !count) return {action};
+  if (action === 'revoke' && values.peer && count === 1) return {action,peer:values.peer};
+  assert(action === 'approve', usage);
+  const {input, replace, peer, alias, kind, path, delegate, wake} = values;
+  if (input !== undefined) {
+    assert(input && count === (replace === undefined ? 1 : 2), usage);
+    return {action,input,replace};
+  }
+  assert(peer && alias && kind && values['expires-at'], usage);
+  assert(['true','false'].includes(delegate) && ['true','false'].includes(wake),
+    'Set both --delegate and --wake explicitly to true or false');
+  return {action,replace,grant:{peer_id:peer,alias,kinds:kind,paths:path ?? [],expires_at:values['expires-at'],
+    delegate:delegate === 'true',wake:wake === 'true'}};
 }
 
 export async function manageContacts(argv, {
   directory = runtimePath, env = process.env, store, now = Date.now,
 } = {}) {
   assert(env.DEAD_DROP_TOOLS === undefined, 'Contact management is unavailable in restricted tool sessions');
-  const {action, input, replace, peer} = argumentsFor(argv);
+  const {action, input, grant, replace, peer} = argumentsFor(argv);
   checkDirectory(directory);
   const mailbox = () => configuredRepo(env, () => readLocal(join(directory, 'config.json'), 'config.json'));
   const worker = savedWorker(directory, mailbox());
@@ -191,7 +207,8 @@ export async function manageContacts(argv, {
   const before = current();
   if (action === 'list') return before;
 
-  const entry = action === 'approve' ? approval(input, worker) : null;
+  const entry = action === 'approve'
+    ? approval(grant ?? parse(readLocal(input, 'approval input'), 'approval input'), worker) : null;
   const index = before.contacts.findIndex(c => c.peerId === (entry?.peerId ?? peer));
   const previous = before.contacts[index];
   if (entry) {
@@ -232,7 +249,8 @@ export async function manageContacts(argv, {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  manageContacts(process.argv.slice(2))
+  if (process.argv.length === 3 && process.argv[2] === '--help') console.log(usage);
+  else manageContacts(process.argv.slice(2))
     .then(result => console.log(JSON.stringify(result, null, 2)))
     .catch(error => { console.error(error.message); process.exitCode = 1; });
 }

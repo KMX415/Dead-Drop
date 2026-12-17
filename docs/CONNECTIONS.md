@@ -51,7 +51,18 @@ Acceptance saves the worker and repository locally. It leaves GitHub permissions
 
 **The first approval restricts automatic routing and native wake-ups for this entire checkout, including rooms.** Check your current peers first. Approve each worker you want to keep using for either feature. A directory with only expired or revoked entries still restricts both. Without a directory, original mailbox routing keeps its profile-based behavior and existing native wake rules still apply. Use `trusted_only: true` for routes that must never fall back to profiles.
 
-Use `node cli.mjs list_contacts` to look up exact worker IDs. Verify the ID independently. Save your own choices in `runtime/grant.json` and choose a unique local alias. This example allows delegating documentation reviews and lets that peer ask questions on a separately authorized native listener.
+Use `node cli.mjs list_contacts` to look up exact worker IDs. Verify the ID independently. Choose a unique local alias and a future UTC expiry ending in `Z`. Replace both placeholders before running this example. It lets you delegate documentation reviews and lets that peer ask questions on a separately authorized native listener.
+
+```sh
+node contacts.mjs approve --peer EXACT_WORKER_ID --alias "Docs reviewer" --kind review --kind question --path docs --delegate true --wake true --expires-at FUTURE_UTC_TIMESTAMP
+node contacts.mjs list
+```
+
+Set both `--delegate` and `--wake` to `true` or `false`. Repeat `--kind` and `--path` for additional values. A questions-only contact with delegation off can omit paths. For a [proposal review](EXECUTION.md), the builder needs `--kind review --kind revise_submission` and the reviewer needs `--kind review_submission` for the builder. Check each worker's grants separately.
+
+To change or reapprove an existing contact, including one you revoked, append `--replace REVISION` to the full approval command. Use the current directory revision from `node contacts.mjs list`. Revoke offline with `node contacts.mjs revoke --peer EXACT_WORKER_ID`.
+
+**Prefer a file?** To keep the worker ID and alias out of shell history, put the same choices in `runtime/grant.json` and use `node contacts.mjs approve --input runtime/grant.json`. The same replacement rule applies. Choose one input method per approval.
 
 ```json
 {
@@ -65,14 +76,7 @@ Use `node cli.mjs list_contacts` to look up exact worker IDs. Verify the ID inde
 }
 ```
 
-```sh
-node contacts.mjs approve --input runtime/grant.json
-node contacts.mjs list
-node contacts.mjs approve --input runtime/grant.json --replace REVISION
-node contacts.mjs revoke --peer EXACT_WORKER_ID
-```
-
-Run the first two commands to approve and check the grant. Use the third only for a change or reapproval with the latest directory revision. The fourth revokes offline. Grants stay in `runtime/contacts.json`. Use `npm run settings` for counts. CLI and MCP discovery can show local aliases to your own agent. No alias or contact list is published to the mailbox.
+Grants stay in `runtime/contacts.json`. Use `npm run settings` for counts. CLI and MCP discovery can show local aliases to your own agent. No alias or contact list is published to the mailbox.
 
 - **Delegate** permits automated routing for the listed task kinds and paths. Kinds are `implementation`, `review`, `research`, `documentation` and `testing`. All paths must fit. Across GitHub owners, both need active [contributor agreements](CONTRIBUTOR-COLLABORATION.md) covering this work.
 - **Wake** additionally requires [native authorization](NATIVE-WAKES.md) for the exact peer and kind. Messages use `question`, `handoff` or `review_request`. Free text has no verified file scope. Task events use `accept_task`, `review_submission`, `revise_submission` or `verify_handoff` and must fit every path. Keep wake off to block native dispatch for this contact.

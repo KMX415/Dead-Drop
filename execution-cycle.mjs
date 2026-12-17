@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {localRecord,saveNew} from './worker-state.mjs';
 import {digest,contentHash,packet,submission,requireThat} from './execution-plan.mjs';
 import {validateCandidate,readSource} from './execution-files.mjs';
-import {requestChange} from './execution-model.mjs';
+import {promptFor,requestChange} from './execution-model.mjs';
 import {publish,reserve,verifyLease,runFor,receipt,finish} from './execution-store.mjs';
 
 const subject=({task,cycle})=>digest([task,cycle]);
@@ -133,6 +133,13 @@ async function modelTurn(ctx,snapshot,previous) {
   const {task}=snapshot;
   const source=await verifiedSource(ctx);
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
+  const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
+  const input={role:c.role,path:c.path,source,task,candidate:j.retry?.content??previous?.content,
+    feedback:j.retry?.summary??feedback,checks:c.checks};
+  // A new candidate or review may contain rejected data even after a safe plan.
+  // Check the complete prompt before starting a shared run or acquiring a claim.
+  try { promptFor(input); }
+  catch { return save('held','invalid_provider_input'); }
   const lease=await reserve(restrict(ctx,snapshot),pending);
   const timeoutMs=Math.min(120000,lease.leaseUntil-now(),Date.parse(c.expiresAt)-now());
   const abort=new AbortController();
@@ -155,9 +162,7 @@ async function modelTurn(ctx,snapshot,previous) {
   };
   let answer;
   try {
-    const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
-    answer=await requestChange({role:c.role,provider:c.provider,path:c.path,source,task,
-      candidate:j.retry?.content??previous?.content,feedback:j.retry?.summary??feedback,checks:c.checks,
+    answer=await requestChange({...input,provider:c.provider,
       signal:abort.signal,timeoutMs,invoke:ctx.invoke,beforeDispatch});
   } finally { clearInterval(timer); }
   requireThat(!abort.signal.aborted && pending.stage==='dispatched','Dispatch interrupted');

@@ -6,7 +6,7 @@
 
 | Guide | Use it for |
 | --- | --- |
-| [Operator settings](OPERATOR-SETTINGS.md) | Inspect local settings and choose limits for your workflow |
+| [Operator settings](OPERATOR-SETTINGS.md) | Choose a preset, preview permissions, inspect remaining budgets and check team availability |
 | [Invitations and trusted contacts](CONNECTIONS.md) | Connect a teammate or another provider, pick a reviewer and revoke local permissions |
 | [Listener and delivery tracking](DELIVERY.md) | Detect new work in the background, check receipts, and investigate overdue handoffs |
 | [Native wake-ups](NATIVE-WAKES.md) | Check local hosts, wake CLI or Hermes gateway sessions for approved peers, and control automatic answers |

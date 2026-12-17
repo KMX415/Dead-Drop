@@ -2,12 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { validateWorker } from './config.mjs';
 import { accessDiagnostic } from './github.mjs';
 import { wakeCandidates } from './wake-candidates.mjs';
-
-const presets = {
-  conservative: {activeSeconds: 60, idleSeconds: 300},
-  balanced: {activeSeconds: 15, idleSeconds: 300},
-  active: {activeSeconds: 10, idleSeconds: 120},
-};
+import { namedPreset } from './operator-presets.mjs';
 
 export function listenerOptions(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -15,16 +10,13 @@ export function listenerOptions(input = {}) {
     throw new Error('Expected preset, activeSeconds or idleSeconds in runtime/listener.json');
   }
   const {preset = 'balanced'} = input;
-  if (typeof preset !== 'string' || !Object.hasOwn(presets, preset)) {
-    throw new Error('Listener preset must be conservative, balanced or active');
-  }
-  const options = {preset, ...presets[preset], ...input};
-  const {activeSeconds, idleSeconds} = options;
+  const defaults = namedPreset(preset);
+  const {activeSeconds = defaults?.activeSeconds, idleSeconds = defaults?.idleSeconds} = input;
   if (!Number.isInteger(activeSeconds) || activeSeconds < 10 || activeSeconds > 300 ||
       !Number.isInteger(idleSeconds) || idleSeconds < activeSeconds || idleSeconds > 3600) {
     throw new Error('Use whole seconds: activeSeconds 10–300, idleSeconds from activeSeconds to 3600');
   }
-  return options;
+  return {preset, activeSeconds, idleSeconds};
 }
 
 function interval(options, elapsed) {

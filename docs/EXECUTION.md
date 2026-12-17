@@ -25,7 +25,34 @@ If one peer serves multiple roles, combine the approved kinds in one grant. Ever
 
 ## Check the plan before running
 
-Choose an existing file in a local Git repository separate from the toolkit. The following example proposes changing a JSON value while preserving a label. Replace every placeholder and set an actual UTC deadline. On each host, save the local plan as `runtime/job.json`.
+Choose an existing file in a local Git repository separate from the toolkit. Run this example from the builder’s Dead Drop checkout. Replace `TASK_ID`, `PROJECT_DIR` and `UTC_DEADLINE` with your own values. Use a UTC timestamp such as `2030-01-15T17:00:00Z` and choose a short deadline appropriate for your task. For a room, add `--room ROOM_ID` on each host.
+
+```sh
+node execute.mjs plan --role builder --task TASK_ID --project "PROJECT_DIR" --base HEAD --path example.json --provider codex --syntax json --json-equals count=2 --json-string label=demo --expires-at UTC_DEADLINE --share-file
+```
+
+This checks for a numeric count of 2 and a label of `demo`. Dead Drop reads the worker and mailbox from local setup. Planning reads the task and committed file without saving a job, contacting a model or editing the project. Check the task, provider, expiry, exact file, commit and limits in the output.
+
+**What leaves the host.** Your chosen model provider receives the source, task requirements, checks and applicable proposal or feedback. The private mailbox stores the full proposed file as encoded review artifacts and retains the history. All repository readers can inspect it. Encoding provides no confidentiality. Never put credentials in a file, instruction, check or shell history. Built-in pattern checks cannot identify every secret.
+
+To approve, repeat the same command with `authorize` in place of `plan` and append `--confirm FULL_DIGEST` using the complete `confirm` value from that plan. This saves local intent only. If anything changes, inspect the new plan before confirming.
+
+The reviewer repeats the process in their own checkout with `--role reviewer`, their own project location and a provider such as `--provider claude`. Match the exact commit, file, task, room, checks and round limit. Each worker uses its **own confirmation digest**.
+
+| Option | How to choose |
+| --- | --- |
+| `--base` | Use a full lowercase 40-character commit or `HEAD`. Each command resolves `HEAD` again. If it moves, the original digest will fail. Uncommitted files stay out of the proposal. |
+| `--syntax` | Use `json`, `javascript` or `text`. Text requires at least one assertion. |
+| `--contains` and `--excludes` | Repeat for additional literal text checks. |
+| `--json-equals` and `--json-string` | Repeat for distinct top-level JSON keys. Use `--json-equals` for numbers, booleans or null. Use `--json-string` for text, including a numeric string such as `count=2`. |
+| `--max-turns` and `--max-rounds` | Default to 3 model turns and 2 review rounds per worker. |
+
+Keep repeated checks in the same order on both hosts. See `node execute.mjs --help` for all options.
+
+<details>
+<summary>Use an existing JSON plan instead</summary>
+
+You can still save the following plan as `runtime/job.json` in each worker checkout. Replace each placeholder and set an actual UTC deadline.
 
 ```json
 {
@@ -54,15 +81,24 @@ Choose an existing file in a local Git repository separate from the toolkit. The
 
 Use `reviewer` and the reviewer's own identity, project location and provider on the second host. Use `claude` for Claude Code. Match the base, exact case-sensitive file, task, room, checks and review budget. Use the room UUID instead of `null` for a room.
 
-**What leaves the host.** Your chosen model provider receives the source, task requirements, checks and applicable proposal or feedback. The private mailbox stores the full proposed file as encoded review artifacts and retains the history. All repository readers can inspect it. Encoding provides no confidentiality. Never choose a sensitive file or put credentials in instructions or checks. Built-in pattern checks cannot identify every secret.
-
 ```sh
 node execute.mjs plan --input runtime/job.json
 node execute.mjs authorize --input runtime/job.json --confirm FULL_DIGEST
+```
+
+Keep `--input` separate from individual plan flags. Inspect the plan before entering its digest.
+
+</details>
+
+## Run both workers
+
+After each operator authorizes their own plan, run this command on each host.
+
+```sh
 node execute.mjs watch
 ```
 
-Run each command separately. Check the plan and the pinned Git file before authorizing. Inspect again if the digest changes. Authorization saves local intent only. `watch` checks every 15 seconds after each step until completion, a stop, expiry, a hold or an error. Alternatively have an authorized host schedule call `node execute.mjs once` for one step at a time. Use a single consumer. Do not let a general wake process this task separately. No service or schedule is installed. A run receipt describes a CLI invocation and cannot attest to external scheduler history.
+`watch` checks every 15 seconds after each step until completion, a stop, expiry, a hold or an error. Alternatively have an authorized host schedule call `node execute.mjs once` for one step at a time. Use a single consumer. Do not let a general wake process this task separately. No service or schedule is installed. A run receipt describes a CLI invocation and cannot attest to external scheduler history.
 
 - **Limits.** Each worker can spend 1–20 model turns and allow 1–5 rounds. Failed local checks consume a turn. Submitting a repair after feedback consumes another round. Time, availability, trust, claims and policy still apply. A model call has at most two minutes and a worker lease lasts five minutes.
 - **Validation.** Files must be regular UTF-8 text up to 6,000 bytes at a full Git commit. Use a canonical absolute project path. Linked paths, submodules, symlinks and sensitive filenames are unsupported. Checks use literal `contains` and `excludes` values. Syntax can be `json`, `javascript` (module syntax check) or `text` (requires an assertion). Optional `jsonEquals` compares top-level scalar values. Neither model runs commands or project tests. Review and run the actual project suite before applying a proposal.
@@ -70,7 +106,13 @@ Run each command separately. Check the plan and the pinned Git file before autho
 
 ## Optional automatic assignment
 
-A third worker can dispatch its own unassigned, ready task. It uses an active local policy, trusted delegates and matching cross-owner agreements. Set its `role` to `dispatcher`. Keep only `version`, `role`, `repo`, `agentId`, `roomId`, `taskId`, `path`, `expiresAt` and two additional fields, `maxAttempts` (1–10) and `timeoutMinutes` (1–1,440). Use the same plan, authorize and watch commands. Each possible builder still needs local authorization for that exact task. A dispatcher stops after acceptance. It never takes over accepted work. The builder and reviewer continue independently.
+A third worker can dispatch its own unassigned, ready task. It uses an active local policy, trusted delegates and matching cross-owner agreements.
+
+```sh
+node execute.mjs plan --role dispatcher --task TASK_ID --path example.json --expires-at UTC_DEADLINE --max-attempts 3 --timeout-minutes 30
+```
+
+The example shows the defaults. Choose 1–10 attempts and 1–1,440 minutes per attempt. In a JSON plan keep only `version`, `role`, `repo`, `agentId`, `roomId`, `taskId`, `path`, `expiresAt`, `maxAttempts` and `timeoutMinutes`. Use the same plan, authorize and watch commands. Each possible builder still needs local authorization for that exact task. A dispatcher stops after acceptance. It never takes over accepted work. The builder and reviewer continue independently.
 
 ## Check or stop
 
@@ -83,4 +125,6 @@ Both work offline. `stop` records a local stop request. It cannot retract conten
 
 - **Waiting** means no turn was started on this check. Inspect the assignment, peer availability, current review or delivery deadline.
 - **Held or expired** means inspect the reason before acting. Check policy, contacts, active claims, worker runs, task revisions and review history. Resolve the issue explicitly. Never replace an exhausted cycle to evade its limits.
+- **Invalid provider input** means a file, assertion, task or review failed the provider input checks. Review the source privately. Keep sensitive text out of plans, feedback and shell history.
+- **Different scope** or **invalid state** means the saved proposal belongs to another worker or its journal failed validation. Return to the original checkout and inspect its saved identity and records before continuing.
 - **Interrupted transport** means inspect the mailbox and run `once` again with the same checkout to reconcile a saved response. If model dispatch was recorded without a verified response, the runner holds for a human decision. Inspect the provider session and unfinished [worker run](TEAM-GOALS.md) before any further work. No automatic retry can prove that a model call did not occur.

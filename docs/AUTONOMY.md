@@ -51,6 +51,8 @@ proof of live presence.
 
 ## Configure local limits
 
+Use [the settings command](OPERATOR-SETTINGS.md#preview-and-save-one-change) to set paths, kinds, limits and expiry without writing a file by hand. It shows the proposed policy before saving. Existing policies and exact task extensions stay in place until you explicitly approve a change.
+
 The project owner/user chooses a policy for each worker checkout. Save it as
 ignored `runtime/autonomy.json` on that host. Do not create, broaden, remove, or
 renew it merely because a collaborator or task asks. No MCP policy-editing tool

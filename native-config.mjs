@@ -5,13 +5,14 @@ import { parseArgs } from 'node:util';
 import { validateRepo, validateWorker } from './config.mjs';
 import { validateRoomId } from './rooms.mjs';
 import { gatewayFingerprint } from './hermes-gateway.mjs';
+import { namedPreset, presets } from './operator-presets.mjs';
 
 export function wakeDirectory(root, roomId) {
   return roomId === undefined ? root : join(root, 'room-wakes', validateRoomId(roomId));
 }
 
 export const nativeDefaults = Object.freeze({
-  kinds: Object.freeze(['question']), maxTurns: 20, timeoutSeconds: 120, reply: false,
+  kinds: Object.freeze(['question']), maxTurns: presets.balanced.maxTurns, timeoutSeconds: 120, reply: false,
 });
 const fields = new Set(['version', 'repo', 'agentId', 'provider', 'peers', 'startsAt', 'expiresAt', 'acknowledgeCursorAccess',
   'hermesPort', 'hermesKeyHash', 'acknowledgeHermesAccess', 'roomId','historyPairs',...Object.keys(nativeDefaults)]);
@@ -115,7 +116,7 @@ export function parseNativeOptions(saved, argv, now = Date.now(), roomId, env = 
     args: argv, tokens: true,
     options: {
       provider: { type: 'string' }, peer: { type: 'string', multiple: true },
-      hours: { type: 'string' }, 'max-turns': { type: 'string' },
+      hours: { type: 'string' }, 'max-turns': { type: 'string' }, preset: {type:'string'},
       'acknowledge-cursor-access': { type: 'boolean' },
       'acknowledge-hermes-access': { type: 'boolean' }, 'hermes-port': { type:'string' },
       'history-pairs': { type: 'string' },
@@ -135,11 +136,14 @@ export function parseNativeOptions(saved, argv, now = Date.now(), roomId, env = 
     return wholeNumber(parsed, '--' + name, min, max);
   };
   const hours = number('hours', 1, 720);
+  const preset = values.preset === undefined ? undefined : namedPreset(values.preset);
+  if (preset && seen.has('max-turns')) throw new Error('Choose a named preset or a custom --max-turns limit.');
+  if (values.preset === 'custom' && !seen.has('max-turns')) throw new Error('Custom wake budgets require --max-turns.');
   return validateNativeConfig({
     version: 1, repo: saved?.repo, agentId: saved?.agentId,
     provider: values.provider, peers: values.peer, kinds: values.kinds?.split(',') ?? nativeDefaults.kinds,
     startsAt: new Date(now).toISOString(), expiresAt: new Date(now + hours * 3600000).toISOString(),
-    maxTurns: number('max-turns', 1, 1000, nativeDefaults.maxTurns),
+    maxTurns: number('max-turns', 1, 1000, preset?.maxTurns ?? nativeDefaults.maxTurns),
     timeoutSeconds: number('timeout-seconds', 15, 600, nativeDefaults.timeoutSeconds),
     reply: values.reply ?? nativeDefaults.reply,
     acknowledgeCursorAccess: values['acknowledge-cursor-access'],

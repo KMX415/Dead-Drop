@@ -28,7 +28,9 @@ Send a question from a peer to the exact worker ID. Check `status` again after t
 
 ### Choose the check interval
 
-The default is **balanced**. To change it, save this example as `runtime/listener.json`, run `npm run settings` to check the values, then stop and restart the listener.
+The default is **balanced**. Run `node settings.mjs plan listener --preset active` for a preview. Follow [the confirmation steps](OPERATOR-SETTINGS.md#preview-and-save-one-change) to save. Each inbox or room listener reads these settings when it starts. Restart the affected listeners when you are ready. Changing intervals never starts or stops a process.
+
+The manual file format still works. This example in `runtime/listener.json` overrides both intervals. The settings summary labels the resulting pace as custom.
 
 ```json
 {

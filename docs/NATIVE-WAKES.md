@@ -8,7 +8,7 @@ Use this for consultations. Dead Drop creates a dedicated session for each appro
 
 ## Check this machine
 
-Run `npm run hosts` or `node host-status.mjs --json`. The same offline report appears in `npm run settings`. It lists installed CLI entry points, whether a Hermes key is present, and the mode, remaining turns and outcomes for the inbox and each locally configured room.
+Run `npm run hosts` or `node host-status.mjs --json`. The same offline report appears in `node settings.mjs --details`. It lists installed CLI entry points, whether a Hermes key is present, and the mode, remaining turns and outcomes for the inbox and each locally configured room.
 
 | Mode | What to expect |
 | --- | --- |
@@ -68,6 +68,7 @@ For parallel work, add `--room ROOM_ID` to each command. Each room uses a separa
 | `--peer` | Supply a full worker ID. Repeat for up to 20 distinct peers. |
 | `--hours` | Set 1 to 720 whole hours. The clock starts at configuration, including time spent stopped. |
 | `--max-turns` | Set 1 to 1,000 attempts across all peers and restarts. Default 20. Failed read-only preparation costs no turns. A dispatched attempt counts even if held, failed or interrupted. |
+| `--preset` | For a new wake, choose `conservative` or `balanced` for 20 turns or `active` for 100. A custom budget uses `--max-turns N` alone or with `--preset custom`. A preset here only sets the new turn limit. Existing wake journals, task permissions and listener intervals stay unchanged. |
 | `--timeout-seconds` | Set 15 to 600 seconds per provider call. Default 120. The remaining authorization time also limits each turn. |
 | `--reply` | Allow automatic replies to questions only. Off by default. |
 | `--room` | Bind the operation to one room. Use the same exact ID for configuration, startup, inspection, recovery and stop. |

@@ -3,7 +3,8 @@ import {isAbsolute, join} from 'node:path';
 import {validateWorker} from './config.mjs';
 import {relativePath} from './coordination.mjs';
 import {validateRoomId,projectRoom} from './rooms.mjs';
-import {assertChecks,assertContent,readSource,safePath} from './execution-files.mjs';
+import {assertContent,readSource} from './execution-files.mjs';
+import {modelChecks,modelPath,modelTask,fileText} from './execution-model.mjs';
 import {localRecord} from './worker-state.mjs';
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -23,8 +24,7 @@ export function validateJob(config,saved) {
   requireThat(['builder','reviewer','dispatcher'].includes(config.role),'Invalid execution role');
   if(config.roomId!==null) validateRoomId(config.roomId);
   requireThat(typeof config.taskId==='string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(config.taskId),'Invalid task ID');
-  safePath(config.path);
-  requireThat(config.path.length<=240,'File path must be at most 240 characters');
+  modelPath(config.path);
   requireThat(typeof config.expiresAt==='string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(config.expiresAt) &&
     Number.isFinite(Date.parse(config.expiresAt)) && new Date(config.expiresAt).toISOString().slice(0,19)===config.expiresAt.slice(0,19),'Use a UTC execution deadline');
   function limit(key,max) {
@@ -37,7 +37,7 @@ export function validateJob(config,saved) {
     requireThat(config.shareFile===true,'Explicit file sharing approval required for the provider and private mailbox');
     requireThat(['codex','claude'].includes(config.provider),'Use codex or claude for scoped proposals');
     requireThat(isAbsolute(config.project) && typeof config.base==='string' && /^[0-9a-f]{40}$/.test(config.base),'Pin an absolute project and a full commit');
-    assertChecks(config.checks);
+    modelChecks(config.checks);
     assertContent(JSON.stringify(config.checks));
     limit('maxTurns',20);
     limit('maxRounds',5);
@@ -67,9 +67,9 @@ export function taskDigest(t) {
 export async function inspectPlan(config,{directory,store,env,now}) {
   const saved=await localRecord(join(directory,'mailbox-worker.json'));
   requireThat(saved && store.repo===config?.repo && (!env.AGENT_MAILBOX_REPO || env.AGENT_MAILBOX_REPO===store.repo),'Check the saved mailbox and worker');
-  validateWorker(saved,store.repo,await store.verify());
   validateJob(config,saved);
   requireThat(Date.parse(config.expiresAt)>now(),'Execution deadline passed');
+  validateWorker(saved,store.repo,await store.verify());
   const {state:root}=await store.read();
   const {task,cycle}=scoped(root,config,saved.login);
   requireThat(['ready','in_progress'].includes(task.status),'Task must be ready or in progress');
@@ -78,11 +78,12 @@ export async function inspectPlan(config,{directory,store,env,now}) {
   if(config.role==='builder') requireThat(!cycle && (!task.assigneeId || task.assigneeId===saved.agentId),'Select a new task for this builder');
   if(config.role==='reviewer') requireThat(task.assigneeId!==saved.agentId && (!cycle ||
     (cycle.reviewerId===saved.agentId && cycle.phase==='awaiting_review')),'Not a review for this worker');
-  const sourceHash=config.role==='dispatcher'?null:contentHash(await readSource(config));
+  const details=modelTask(task);
+  const sourceHash=config.role==='dispatcher'?null:contentHash(fileText(await readSource(config)));
   const taskHash=taskDigest(task);
   const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision]);
   return {config,taskHash,sourceHash,confirm,
-    task:{title:task.title,description:task.description,acceptance:task.acceptance,createdBy:task.createdBy,
+    task:{...details,createdBy:task.createdBy,
       assigneeId:task.assigneeId,revision:task.revision},
     notice:config.role==='dispatcher'?'Authorizes trusted routing of this task only.':
       'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'};

@@ -1,20 +1,13 @@
 import {join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {parseArgs} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {GitHubStore} from './github.mjs';
 import {validateRepo,validateWorker} from './config.mjs';
 import {localRecord} from './worker-state.mjs';
 import {inspectPlan} from './execution-plan.mjs';
+import {executionUsage,ExecutionInputError,parseExecutionArgs,jobFromFlags} from './execution-input.mjs';
 
 const runtimePath=fileURLToPath(new URL('./runtime/',import.meta.url));
-const usage='node execute.mjs plan --input FILE | authorize --input FILE --confirm DIGEST | once | watch | status | stop';
-function parse([action,...args]) {
-  const {values,tokens}=parseArgs({args,options:{input:{type:'string'},confirm:{type:'string'}},tokens:true});
-  if(tokens.length!==Object.keys(values).length||!['plan','authorize','once','watch','status','stop'].includes(action))throw new Error(usage);
-  if(action==='plan' ? !values.input||tokens.length!==1 : action==='authorize' ? !values.input||!/^[a-f0-9]{64}$/.test(values.confirm??'')||tokens.length!==2 : tokens.length!==0)throw new Error(usage);
-  return {action,...values};
-}
 // Status allows only fixed reason codes and the generated relative output name.
 function summary(result) {
   const output={};
@@ -33,10 +26,11 @@ function summary(result) {
 }
 export async function manageExecution(argv,{directory=runtimePath,env=process.env,store,now=Date.now,invoke,sleep=delay,runner,inspect=inspectPlan}={}) {
   if(env.DEAD_DROP_TOOLS!==undefined)throw new Error('Execution configuration is unavailable in restricted tool sessions');
-  const {action,input,confirm}=parse(argv);
+  const {action,input,flags,confirm}=parseExecutionArgs(argv);
   const saved=await localRecord(join(directory,'mailbox-worker.json'));
   const config=await localRecord(join(directory,'config.json'));
   const repo=env.AGENT_MAILBOX_REPO||config?.repo;
+  if(!saved || !repo)throw new ExecutionInputError('Use a configured Dead Drop checkout with a saved worker and mailbox.');
   validateRepo(repo);validateWorker(saved,repo,saved?.login);
   if(config&&config.repo!==repo||store&&store.repo!==repo)throw new Error('Execution mailbox configuration mismatch');
   const api=runner??await import('./execution.mjs');
@@ -45,11 +39,12 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   store??=new GitHubStore(repo);
   const options={directory,env,store,now,invoke};
   if(action==='plan'||action==='authorize') {
-    const proposed=await localRecord(resolve(input));
-    if(!proposed)throw new Error('Execution input file missing');
+    const proposed=flags?await jobFromFlags(flags,saved):await localRecord(resolve(input));
+    if(!proposed)throw new ExecutionInputError('Execution input file missing.');
+    if(flags&&Date.parse(proposed.expiresAt)<=now())throw new ExecutionInputError('Choose a future UTC deadline with --expires-at.');
     const plan=await inspect(proposed,options);
     if(action==='plan')return plan;
-    if(plan.confirm!==confirm)throw new Error('Plan changed; inspect and confirm the current digest');
+    if(plan.confirm!==confirm)throw new ExecutionInputError('Plan changed. Run plan again and review the task, commit and limits before confirming.');
     return summary(await api.startExecution(proposed,confirm,options));
   }
   if(action==='once')return summary(await api.executionStep(options));
@@ -62,7 +57,11 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   }
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url) {
-  if(process.argv.length===3&&process.argv[2]==='--help')console.log(usage);
+  if(process.argv.length===3&&process.argv[2]==='--help')console.log(executionUsage);
   else manageExecution(process.argv.slice(2)).then(result=>console.log(JSON.stringify(result,null,2)))
-    .catch(()=>{console.error('Execution stopped. Check the local configuration, authorization, and preserved journal; no automatic retry was started. '+usage);process.exitCode=1;});
+    .catch(error=>{
+      console.error(error instanceof ExecutionInputError ? error.message+' Run node execute.mjs --help for usage.'
+        : 'Execution stopped. Check the local configuration, authorization, and preserved journal. No automatic retry was started.');
+      process.exitCode=1;
+    });
 }

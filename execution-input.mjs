@@ -1,0 +1,135 @@
+import {resolve} from 'node:path';
+import {parseArgs} from 'node:util';
+import {assertContent, resolveHead} from './execution-files.mjs';
+import {validateJob} from './execution-plan.mjs';
+import {workflowDefaults} from './workflow-defaults.mjs';
+
+export const executionUsage = [
+  'node execute.mjs plan --role builder|reviewer|dispatcher --task ID --path FILE --expires-at UTC [--room ID]',
+  '  Builders and reviewers also need --project DIR --base HEAD|FULL_SHA --provider codex|claude --syntax json|javascript|text --share-file',
+  '  Optional limits --max-turns 3 --max-rounds 2. Text requires at least one assertion.',
+  '  Repeat --contains TEXT, --excludes TEXT, --json-equals count=2 or --json-string label=demo.',
+  '  Dispatcher limits default to --max-attempts 3 --timeout-minutes 30.',
+  '  Alternatively, use node execute.mjs plan --input FILE for a complete JSON plan.',
+  'Review the plan, then repeat the same options with authorize in place of plan and add --confirm DIGEST.',
+  'node execute.mjs once | watch | status | stop',
+  'Only once and watch run work. A proposal shares file content with your provider and private mailbox.',
+  'Keep secrets out of shell history, checks and shared files. See docs/EXECUTION.md.',
+].join('\n');
+
+// Only messages constructed from fixed text and known option names are safe to print.
+export class ExecutionInputError extends Error {}
+function check(ok, message) {
+  if (!ok) throw new ExecutionInputError(message);
+}
+
+const common = ['role','task','path','expires-at','room'];
+const dispatch = ['max-attempts','timeout-minutes'];
+const model = ['project','base','provider','syntax','max-turns','max-rounds'];
+const assertions = ['contains','excludes','json-equals','json-string'];
+const options = {
+  ...Object.fromEntries(['input','confirm',...common,...dispatch,...model].map(k => [k,{type:'string'}])),
+  ...Object.fromEntries(assertions.map(k => [k,{type:'string',multiple:true}])),
+  'share-file':{type:'boolean'},
+};
+
+export function parseExecutionArgs([action,...args]) {
+  if (['once','watch','status','stop'].includes(action)) {
+    check(!args.length,'Only plan and authorize accept options.');
+    return {action};
+  }
+  check(['plan','authorize'].includes(action),'Choose plan, authorize, once, watch, status or stop.');
+  let parsed;
+  try { parsed = parseArgs({args,options,tokens:true}); }
+  catch { throw new ExecutionInputError('Unknown option or missing value.'); }
+  const seen = new Set();
+  for (const token of parsed.tokens) {
+    const name = token.name;
+    check(token.kind==='option' && Object.hasOwn(options,name),'Expected named options only.');
+    check(!seen.has(name) || options[name].multiple,'Only assertions can repeat.');
+    seen.add(name);
+  }
+  const {input,confirm,...flags} = parsed.values;
+  if (action==='authorize') check(/^[a-f0-9]{64}$/.test(confirm??''),'Supply --confirm with the full digest returned by plan.');
+  else check(confirm===undefined,'Only authorize accepts --confirm.');
+  if (input!==undefined) {
+    check(input.trim() && !Object.keys(flags).length,'Use --input with a file or use individual plan flags. Choose one.');
+    return {action,input,confirm};
+  }
+  check(['builder','reviewer','dispatcher'].includes(flags.role),'Choose --role builder, reviewer or dispatcher.');
+  const routing = flags.role==='dispatcher';
+  const allowed = routing ? dispatch : [...model,...assertions,'share-file'];
+  check(Object.keys(flags).every(k=>common.includes(k)||allowed.includes(k)),
+    routing ? 'Dispatchers only take task, path, expiry, room and delivery limits.' : 'Only dispatchers take delivery limits.');
+  for (const key of ['task','path','expires-at',...(routing?[]:['project','base','provider','syntax'])]) {
+    check(flags[key]?.trim(),'Supply --'+key+' for this role.');
+  }
+  if (!routing) {
+    check(flags['share-file'],'Review file sharing with the provider and private mailbox before using --share-file.');
+    flags.checks=assertionsFor(flags,parsed.tokens);
+  }
+  return {action,flags,confirm};
+}
+
+function number(flags,key,fallback,max) {
+  const raw = flags[key];
+  if (raw===undefined) return fallback;
+  check(/^[1-9]\d*$/.test(raw) && Number(raw)<=max,'--'+key+' must be a whole number from 1 to '+max+'.');
+  return Number(raw);
+}
+
+function assertionsFor(flags,tokens) {
+  const checks = {syntax:flags.syntax,contains:flags.contains??[],excludes:flags.excludes??[]};
+  const keys = new Set();
+  // The proposal digest includes the order, including mixed string and numeric checks.
+  for (const {name,value:raw} of tokens) {
+    if (name!=='json-equals' && name!=='json-string') continue;
+    check(checks.syntax==='json','Use --syntax json for top-level JSON assertions.');
+    const index = raw.indexOf('=');
+    const key = raw.slice(0,index);
+    check(index>0 && key.trim()===key,'Supply a top-level JSON assertion as key=value.');
+    check(!keys.has(key),'Choose one assertion per JSON key.');
+    keys.add(key);
+    try { assertContent(raw); }
+    catch { throw new ExecutionInputError('Remove sensitive or unsupported assertion content.'); }
+    let value = raw.slice(index+1);
+    if (name==='json-equals') {
+      try { value = JSON.parse(value); }
+      catch { throw new ExecutionInputError('Use --json-equals for numbers, true, false or null. Use --json-string for text.'); }
+      check(value===null || typeof value==='boolean' ||
+        typeof value==='number' && Number.isFinite(value) && (!Number.isInteger(value)||Number.isSafeInteger(value)),
+        'Use a finite number, true, false or null. For text use --json-string.');
+    }
+    (checks.jsonEquals??=[]).push({key,value});
+  }
+  return checks;
+}
+
+export async function jobFromFlags(flags,saved) {
+  const job = {version:1,role:flags.role,repo:saved.repo,agentId:saved.agentId,roomId:flags.room??null,
+    taskId:flags.task,path:flags.path,expiresAt:flags['expires-at']};
+  if (job.role==='dispatcher') {
+    job.maxAttempts = number(flags,'max-attempts',workflowDefaults.route_task.max_attempts,10);
+    job.timeoutMinutes = number(flags,'timeout-minutes',workflowDefaults.route_task.timeout_minutes,1440);
+  } else {
+    job.provider = flags.provider;
+    job.project = resolve(flags.project);
+    job.shareFile = flags['share-file'];
+    job.maxTurns = number(flags,'max-turns',3,20);
+    job.maxRounds = number(flags,'max-rounds',2,5);
+    job.checks = flags.checks;
+    check(flags.base==='HEAD' || /^[a-f0-9]{40}$/.test(flags.base),'Use --base HEAD or a full lowercase commit SHA.');
+    job.base = flags.base;
+    if (job.base==='HEAD') {
+      try { job.base = await resolveHead(job.project); }
+      catch { throw new ExecutionInputError('Check that --project points to a Git repository root with a committed HEAD.'); }
+    }
+  }
+  // Reuse the same local validation as the file path before any GitHub reads.
+  try { validateJob(job,saved); }
+  catch (error) {
+    if (error.code==='PROVIDER_INPUT') throw new ExecutionInputError('Check the path and assertions for sensitive or unsupported values.');
+    throw new ExecutionInputError(error.message);
+  }
+  return job;
+}

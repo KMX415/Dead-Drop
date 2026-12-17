@@ -40,9 +40,8 @@ function command(executable,args,cwd,input='',limit=1024*1024) {
     child.on('close',code=>{clearTimeout(timer);if(failed)reject(new Error('Local validation exceeded limits'));else resolveResult({ok:code===0,bytes:Buffer.concat(chunks)});});
   });
 }
-export async function readSource({project,base,path}) {
-  safePath(path);
-  if(typeof project!=='string'||!isAbsolute(project)||resolve(project)!==project||!(/^[a-f0-9]{40}$/).test(base))throw new Error('Require canonical absolute project and full lowercase commit SHA');
+async function projectReader(project) {
+  if(typeof project!=='string'||!isAbsolute(project)||resolve(project)!==project)throw new Error('Require a canonical absolute project path');
   for(let current=project;;current=dirname(current)){if((await lstat(current)).isSymbolicLink())throw new Error('Linked project paths are unsupported');if(dirname(current)===current)break;}
   if(await realpath(project)!==project||!(await lstat(project)).isDirectory())throw new Error('Project must be a canonical directory');
   const git=async args=>{
@@ -50,6 +49,21 @@ export async function readSource({project,base,path}) {
     if(!result.ok)throw new Error('Cannot inspect pinned Git source');return result.bytes;
   };
   if((await git(['rev-parse','--show-toplevel'])).toString().trim().replaceAll('\\','/')!==project.replaceAll('\\','/'))throw new Error('Project must be repository root');
+  return git;
+}
+
+// Only the CLI resolves the fixed HEAD shorthand. Saved plans always pin a commit.
+export async function resolveHead(project) {
+  const git=await projectReader(project);
+  const sha=(await git(['rev-parse','--verify','HEAD^{commit}'])).toString().trim();
+  if(!/^[a-f0-9]{40}$/.test(sha))throw new Error('Cannot pin the current commit');
+  return sha;
+}
+
+export async function readSource({project,base,path}) {
+  safePath(path);
+  if(typeof base!=='string'||!/^[a-f0-9]{40}$/.test(base))throw new Error('Require a full lowercase commit SHA');
+  const git=await projectReader(project);
   if((await git(['cat-file','-t',base])).toString().trim()!=='commit')throw new Error('Base must identify a commit');
   const entries=(await git(['ls-tree','-rz','--full-tree',base])).toString('utf8').split('\0').filter(Boolean);
   let blob;

@@ -1,7 +1,12 @@
 import { listenerOptions } from './listener-core.mjs';
 import { formatHosts, inspectHosts } from './host-status.mjs';
 import { nativeDefaults, validateNativeConfig } from './native-config.mjs';
-import { readFile } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+import { localRecord } from './worker-state.mjs';
+import { changeSettings, formatChange } from './operator-changes.mjs';
+import { formatPresets, presets } from './operator-presets.mjs';
+import { formatTeam, inspectTeam } from './operator-team.mjs';
+import { help, parseSettings } from './operator-options.mjs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { contactReader } from './contacts.mjs';
 import { executionStatus } from './execution.mjs';
@@ -15,17 +20,7 @@ import { workflowDefaults } from './workflow-defaults.mjs';
 const runtime = new URL('./runtime/', import.meta.url);
 
 async function localFile(dir, name) {
-  let content;
-  try { content = await readFile(new URL(name, dir), 'utf8'); }
-  catch (error) {
-    if (error.code === 'ENOENT') return undefined;
-    throw new Error('Cannot read runtime/' + name);
-  }
-  try {
-    const record = JSON.parse(content);
-    if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error();
-    return record;
-  } catch { throw new Error('Invalid JSON object in runtime/' + name); }
+  return localRecord(fileURLToPath(new URL(name,dir)));
 }
 
 export async function inspectSettings(dir = runtime, env = process.env, now = Date.now()) {
@@ -66,13 +61,15 @@ export async function inspectSettings(dir = runtime, env = process.env, now = Da
   for (const c of book?.contacts ?? []) {
     contacts[c.revokedAt !== undefined ? 'revoked' : c.expiresAt <= now ? 'expired' : 'active']++;
   }
-  const {status,role,turns,maxTurns,round,maxRounds}=await executionStatus(fileURLToPath(dir),now);
-  const execution={status,role,turns,maxTurns,round,maxRounds};
+  const {status,role,reason,turns,maxTurns,round,maxRounds}=await executionStatus(fileURLToPath(dir),now);
+  const execution={status,role,reason,turns,maxTurns,round,maxRounds};
+  if (Number.isSafeInteger(maxTurns)) execution.remainingTurns = Math.max(0,maxTurns-turns);
+  if (Number.isSafeInteger(maxRounds)) execution.remainingRounds = Math.max(0,maxRounds-round);
   return {listener,nativeWake,hosts,contacts,execution,repo:repo ?? null,repoSource:env.AGENT_MAILBOX_REPO ? 'AGENT_MAILBOX_REPO' : config ? 'runtime/config.json' : 'unset',
     tools:normalizeAllowedTools(env.DEAD_DROP_TOOLS), policy, workflows};
 }
 
-function display(report) {
+function details(report) {
   const native = report.nativeWake;
   const lines = [
     'Mailbox: ' + (report.repo ?? 'not configured') + ' (' + report.repoSource + ')',
@@ -105,14 +102,57 @@ function display(report) {
   return lines.join('\n');
 }
 
+function overview({repo, policy:p, listener:l, hosts, execution:e, contacts:c, tools}) {
+  const channel = (name,h) => [
+    name, h.provider, h.mode.replaceAll('_',' '), h.condition?.replaceAll('_',' '),
+    h.provider && (h.reply ? 'replies enabled' : 'advice only'),
+    h.remaining !== undefined && (h.remaining+'/'+h.maxTurns+' turns left'),
+    h.expiresAt && ('expires '+h.expiresAt),
+  ].filter(Boolean).join(' | ');
+  const base = presets[l.preset];
+  const pace = base?.activeSeconds === l.activeSeconds && base?.idleSeconds === l.idleSeconds ? l.preset : 'custom';
+  const lines = [
+    'Dead Drop   '+(repo ?? 'No mailbox configured')+'   (offline)',
+    !repo && 'Start with docs/AGENT-START.md to connect a worker.',
+    'Process tools   '+(tools?.join(', ') ?? 'all'),
+    'Worker policy   '+p.status+(p.expires_at ? ' | expires '+p.expires_at : ''),
+    p.status === 'configured' && '  '+p.allowed_kinds.join(', ')+' in '+p.allowed_paths.map(s=>JSON.stringify(s)).join(', '),
+    p.status === 'configured' && '  '+p.max_active_tasks+' active tasks max | '+p.max_task_minutes+' min/task | '+p.max_handoffs+' handoffs | '+(p.allow_unassigned?'unassigned allowed':'assigned only'),
+    p.status !== 'configured' && '  No current policy for task execution. Review scope and expiry before enabling work.',
+    'Contacts   '+(c.status === 'unset' ? 'No local directory' : c.active+' active | '+c.expired+' expired | '+c.revoked+' revoked'),
+    'Polling on start   '+pace+' | active '+l.activeSeconds+'s | idle '+l.idleSeconds+'s',
+    channel('Inbox',hosts.inbox),
+    ...hosts.rooms.map((h,i)=>channel('Room '+(i+1),h)),
+    'Proposal   '+[e.role,e.status,e.reason?.replaceAll('_',' '),
+      e.remainingTurns !== undefined && (e.remainingTurns+'/'+e.maxTurns+' turns left'),
+      e.maxRounds && ('round '+e.round+' of '+e.maxRounds)].filter(Boolean).join(' | '),
+    'Local providers   '+(hosts.providers.filter(p=>p.availability==='available').map(p=>p.provider).join(', ') || 'none detected'),
+    'Local detection does not verify sign-in, a running gateway or a schedule.',
+  ].filter(Boolean);
+  return [...lines,'','Compare limits    node settings.mjs presets',
+    'All local details node settings.mjs --details',
+    'Peer availability node settings.mjs team  (reads the private mailbox)',
+    'Change settings   node settings.mjs --help'].join('\n');
+}
+
+export async function runSettings(argv,{directory=fileURLToPath(runtime),env=process.env,now=Date.now,store}={}) {
+  const {action,target,values,confirm,json,details:verbose} = parseSettings(argv);
+  const options = {directory,env,now,store};
+  const render = (data,format) => json ? JSON.stringify(data,null,2) : format(data);
+  switch (action) {
+    case 'help': return help;
+    case 'presets': return render({...presets,custom:{activeSeconds:[10,300],idleSeconds:[10,3600],maxActiveTasks:[1,20],maxTurns:[1,1000]}},formatPresets);
+    case 'team': return render(await inspectTeam({...options,roomId:values.room,aliases:values.aliases}),formatTeam);
+    case 'plan':
+    case 'apply': return render(await changeSettings(action,target,values,confirm,options),formatChange);
+    default: return render(await inspectSettings(pathToFileURL(resolve(directory)+sep),env,now()),verbose ? details : overview);
+  }
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  try {
-    const args = process.argv.slice(2);
-    if (args.length > 1 || args.some(a => !['--help','--json'].includes(a))) throw new Error('Usage: node settings.mjs [--json | --help]');
-    if (args.includes('--help')) console.log('Usage: node settings.mjs [--json]\nInspect local settings and workflow defaults offline.');
-    else {
-      const report = await inspectSettings();
-      console.log(args.includes('--json') ? JSON.stringify(report,null,2) : display(report));
-    }
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try { console.log(await runSettings(process.argv.slice(2))); }
+  catch (error) {
+    console.error(error.code ? 'Unable to read or save settings. Inspect the local runtime files and permissions.' : error.message);
+    process.exitCode = 1;
+  }
 }

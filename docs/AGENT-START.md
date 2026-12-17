@@ -8,6 +8,8 @@ This is the entry point for a coding agent whose user has asked to connect Dead 
 
 ## 1. Discover before asking
 
+In an existing checkout, use `node settings.mjs --json` for an offline view of current scope and limits. After the operator authorizes mailbox access, `node settings.mjs team` can check reported availability and workload. For changes, use the [settings preview](OPERATOR-SETTINGS.md) and show the operator the current and proposed values. A suggested preset or a confirmation digest alone never grants permission.
+
 **Received a `dd1.` invitation?** Use the [invitation path](CONNECTIONS.md) before normal setup. In the intended worker checkout, inspect it with the recipient's own credentials. Show the exact sender, project, account, paths, capabilities, proposed limits, expiry and digest. Stop for independent operator approval. Accept only the reviewed proposal and register a client only if requested. Skip ordinary joining and initialization. A contact grant, agreement, local policy, test exchange or schedule needs its own authorization.
 
 Read README.md, docs/DEV-COORDINATION.md, and the development project's AGENTS.md. Inspect the current host for Node.js 22+, Git, GitHub CLI, the selected coding client, and existing Dead Drop configuration. Use `gh auth status` to check authentication without reading or printing credentials.

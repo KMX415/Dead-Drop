@@ -6,7 +6,7 @@ import { invokeProvider } from './native-provider.mjs';
 import { safeNativeText } from './native-selection.mjs';
 
 const diagnostics = {
-  PROVIDER_INPUT: 'Check the execution role, provider, timeout and bounded input.',
+  PROVIDER_INPUT: 'Check the execution role, provider, time limit and input for sensitive or unsupported values.',
   PROVIDER_WORKSPACE: 'Cannot prepare or clean the isolated consultation directory.',
   PROVIDER_UNAVAILABLE: 'Check the selected provider CLI installation and PATH.',
   PROVIDER_AUTH: 'Sign in to the selected CLI and verify the account.',
@@ -29,7 +29,7 @@ function metadata(value, limit) {
 }
 
 const sensitiveKey = /^(?:password|passwd|credentials?|(?:access[_-]?|refresh[_-]?)?token|secret|api[_-]?key|authorization)$/i;
-function fileText(value) {
+export function fileText(value) {
   assertContent(value);
   if (/[\u202a-\u202e\u2066-\u2069]|\bbearer\s+\S+|["'](?:password|passwd|credentials?|(?:access[_-]?|refresh[_-]?)?token|secret|api[_-]?key|authorization)["']\s*:\s*["'][^"']+["']/i.test(value)) {
     throw failure('PROVIDER_INPUT');
@@ -37,34 +37,49 @@ function fileText(value) {
   return value;
 }
 
-function promptFor({role, task, path, source, candidate, feedback, checks}) {
-  if (!['builder','reviewer'].includes(role) || !Array.isArray(task?.acceptance) ||
-      !task.acceptance.length || task.acceptance.length > 30) throw failure('PROVIDER_INPUT');
+// Planning and dispatch share the same field checks. A rejected value must
+// never appear in the local preview or strand a reservation in the mailbox.
+export function modelPath(path) {
   safePath(metadata(path, 240));
   if (/[*?]/.test(path)) throw failure('PROVIDER_INPUT');
+  return path;
+}
+
+export function modelTask(task) {
+  if (!Array.isArray(task?.acceptance) || !task.acceptance.length || task.acceptance.length > 30) {
+    throw failure('PROVIDER_INPUT');
+  }
+  return {
+    title: metadata(task.title, 200),
+    description: metadata(task.description, 4000),
+    acceptance: Array.from(task.acceptance, s => metadata(s, 500)),
+  };
+}
+
+export function modelChecks(checks) {
   assertChecks(checks);
+  return {
+    syntax: checks.syntax,
+    contains: Array.from(checks.contains, s => metadata(s, 500)),
+    excludes: Array.from(checks.excludes, s => metadata(s, 500)),
+    ...(checks.jsonEquals && {jsonEquals: Array.from(checks.jsonEquals, ({key, value}) => {
+      if (sensitiveKey.test(key)) throw failure('PROVIDER_INPUT');
+      return {key: metadata(key, 500), value: typeof value === 'string' && value ? metadata(value, 500) : value};
+    })}),
+  };
+}
+
+export function promptFor({role, task, path, source, candidate, feedback, checks}) {
+  if (!['builder','reviewer'].includes(role)) throw failure('PROVIDER_INPUT');
   const reviewing = role === 'reviewer';
   if (reviewing && candidate === undefined) throw failure('PROVIDER_INPUT');
   // Project exactly the authorized data. Never forward a task's history,
   // actor IDs, other paths, local settings or provider session information.
   const data = {
-    task: {
-      title: metadata(task.title, 200),
-      description: metadata(task.description, 4000),
-      acceptance: Array.from(task.acceptance, s => metadata(s, 500)),
-    },
-    path, source: fileText(source),
+    task:modelTask(task), path:modelPath(path), source:fileText(source),
     ...(candidate !== undefined && {candidate: fileText(candidate)}),
     ...(feedback !== undefined && {feedback: metadata(feedback, 2000)}),
-    checks: {
-      syntax: checks.syntax,
-      contains: Array.from(checks.contains, s => metadata(s, 500)),
-      excludes: Array.from(checks.excludes, s => metadata(s, 500)),
-      ...(checks.jsonEquals && {jsonEquals: Array.from(checks.jsonEquals, ({key, value}) => {
-        if (sensitiveKey.test(key)) throw failure('PROVIDER_INPUT');
-        return {key: metadata(key, 500), value: typeof value === 'string' && value ? metadata(value, 500) : value};
-      })}),
-    },
+    checks:modelChecks(checks),
   };
   const prompt = [
     'You are the ' + role + ' in a one-file, text-only code consultation.',

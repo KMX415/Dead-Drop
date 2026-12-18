@@ -1,5 +1,5 @@
-const questionText = 'Dead Drop connection check. Can you confirm receipt with one linked answer?';
-const answerText = 'Dead Drop connection check received.';
+export const questionText = 'Dead Drop connection check. Can you confirm receipt with one linked answer?';
+export const answerText = 'Dead Drop connection check received.';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const worker = id => typeof id === 'string' && /^[a-z0-9-]{1,39}\//i.test(id) &&
   uuid.test(id.slice(id.indexOf('/') + 1).toLowerCase());
@@ -25,7 +25,7 @@ const conflict = () => result('conflict','Check both clocks, the invitation, mes
 
 // The caller validates the accepted invitation and passes the full mailbox snapshot.
 // Recheck after each write. Never acknowledge a question ahead of a recorded answer.
-export function connectionExchange(messages, invitation, role, now=Date.now()) {
+export function connectionExchange(messages, invitation, role, now=Date.now(), {automatic=false}={}) {
   if (!['inviter','recipient'].includes(role) || invitation?.status !== 'accepted' ||
       !Array.isArray(messages) || messages.some(m => !m || typeof m !== 'object' || Array.isArray(m))) return conflict();
   const {id,inviterId,acceptedBy,acceptedAt} = invitation;
@@ -55,6 +55,9 @@ export function connectionExchange(messages, invitation, role, now=Date.now()) {
   const replies = messages.filter(m => m.replyTo === question.id || m.requestId === answerKey ||
     (m.from === acceptedBy && m.body === confirmation));
   if (!replies.length) {
+    if (automatic && question.acknowledgedBy.length) {
+      return result('manual_review','The question was marked read without a linked answer. Check the other handler before proceeding.');
+    }
     return inviter
       ? result('waiting_for_answer','Wait for the recipient to reply to this question.')
       : result('waiting_for_answer','If no other agent is handling this check, send the linked answer and recheck.',
@@ -68,6 +71,11 @@ export function connectionExchange(messages, invitation, role, now=Date.now()) {
         answer.body !== confirmation) ||
       (answer.requestId.startsWith('wake-reply-') && answer.requestId !== answerKey)) return conflict();
 
+  // A native agent can reply in its own words. Only the supervised flow
+  // may mark such a message read, even when its link is otherwise valid.
+  if (automatic && (answer.requestId !== answerKey || answer.body !== confirmation)) {
+    return result('manual_review','Inspect the linked answer manually before acknowledging it. Do not send a replacement.');
+  }
   if (question.acknowledgedBy.length && answer.acknowledgedBy.length) {
     return result('verified','Both workers acknowledged the exchange. Approve any automation separately.');
   }

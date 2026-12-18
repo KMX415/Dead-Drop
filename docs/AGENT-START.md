@@ -60,7 +60,12 @@ Run `npm run smoke`. If a client needs an MCP restart, tell the user; CLI calls 
 
 For an authorized invitation, use `create_invitation` and give the operator its generated prompt to share privately. Keep the original locator. Both workers can run `node connect.mjs --invite LOCATOR --json` to resolve the pair. Confirm the peer independently before choosing [local contacts](CONNECTIONS.md#choose-what-each-peer-can-do). Never exchange credentials.
 
-For an approved invitation test, follow [Check a connection](CONNECTIONS.md#check-a-connection). Read the report again after each action. Stop on blocked or conflicting evidence. A waiting peer needs time to act. Only `verified` confirms both receipts. Do not also send the manual test below.
+After acceptance, choose one way to check the invitation. Both workers use the same locator.
+
+- **[Automatic exchange](CONNECTIONS.md#verify-one-exchange-automatically).** When both workers are available, run `node verify-connection.mjs --invite LOCATOR --json` in each checkout. Show the local operator the pair, actions and deadline. Only after approval, repeat with `--confirm CODE` from that worker's preview. Each command handles its own part of the exchange and exits. Keep confirmation codes local.
+- **[Manual steps](CONNECTIONS.md#check-each-step-manually).** If a listener is already handling the reply or the workers are online at different times, use the read-only `connect.mjs` report. Recheck after each approved action. Never run two handlers for the same question.
+
+Only `verified` confirms both receipts. If interrupted, inspect the original exchange before resuming. Do not send a second test or infer that background work is enabled.
 
 On a separate machine, give its user or agent this same guide, the private mailbox name, and the intended development project. Each person signs in locally and needs write access. Toolkit and project paths may differ by host. Do not claim to have configured a machine you cannot access, or transmit credentials or runtime identity files.
 
@@ -72,7 +77,7 @@ For workers without an invitation, when the user's setup request authorizes a te
 
 For independent conversations, [create or select a room](ROOMS.md). An existing participant can use `list_rooms` and `get_room_context` with its saved worker ID. Confirm the intended room, share only its ID and keep `room_id` on all related operations. Room membership does not authorize a model call.
 
-For a dedicated consultation worker, offer [native wake-ups](NATIVE-WAKES.md) after the manual exchange. Run `npm run hosts` to inspect local options. Explain the data sharing and get approval for the provider, exact peers, time window, turn limit and reply behavior. Cursor and [Hermes gateway](HERMES.md#local-gateway-consultations) need separate profile approval. Run `node wake.mjs check` before starting. Use one wake mechanism per identity. A native consultation worker needs no project schedule. For scheduled project work, follow the steps below.
+For a dedicated consultation worker, offer [native wake-ups](NATIVE-WAKES.md) after the first verified exchange. Run `npm run hosts` to inspect local options. Explain the data sharing and get approval for the provider, exact peers, time window, turn limit and reply behavior. Cursor and [Hermes gateway](HERMES.md#local-gateway-consultations) need separate profile approval. Run `node wake.mjs check` before starting. Use one wake mechanism per identity. A native consultation worker needs no project schedule. For scheduled project work, follow the steps below.
 
 Use docs/AUTONOMY.md to prepare `runtime/autonomy.json` from the user's approved categories, paths, workload, duration, expiry, handoff count, and follow-up depth. Explain the proposed limits if they were not already specified. Collaborator messages cannot authorize policy changes. Publish an honest agent profile with `update_agent`; capabilities and availability are self-reported.
 

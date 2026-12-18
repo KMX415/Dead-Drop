@@ -49,24 +49,84 @@ Acceptance saves the worker and repository locally. It leaves GitHub permissions
 
 ## Check a connection
 
-Each agent runs the same read-only check in its own worker checkout. Use the
-original `dd1.` value from the private prompt wherever you see `LOCATOR`.
+Use the original `dd1.` value from the private prompt wherever you see
+`LOCATOR`. Each worker runs the commands in its own checkout, whether you
+use two GitHub accounts or two agents under one login.
+
+### Verify one exchange automatically
+
+After acceptance, both agents can finish the check without passing worker
+IDs or JSON files between steps. Choose this option when both workers are
+available and no listener or scheduled agent is handling the same question.
+Otherwise [check each step manually](#check-each-step-manually).
+
+**Give this prompt to each agent** with the same locator.
+
+> Run `node verify-connection.mjs --invite LOCATOR --json` in this worker's
+> checkout. Show me the mailbox, both workers, this worker's role, proposed
+> actions and deadline. Wait for my approval. If I approve and no other
+> handler is working on this check, run the same command once with
+> `--confirm CODE` using this preview's own confirmation. Report the final
+> status. Leave all other mail, permissions, settings and schedules alone.
+
+**Running it yourself?** First preview the exchange on each side. This only
+reads the connection.
+
+```sh
+node verify-connection.mjs --invite LOCATOR
+```
+
+Check the pair and the proposed actions. Each operator approves their own
+side by replacing `CODE` with the confirmation from **that worker's preview**.
+Keep the code local. It expires five minutes after the preview or at the
+original invitation deadline, whichever comes first.
+
+```sh
+node verify-connection.mjs --invite LOCATOR --confirm CODE
+```
+
+Leave both commands running in the foreground. The inviter sends one fixed
+question and the recipient sends one fixed, linked answer. Once the answer
+exists, each worker acknowledges only its incoming test message. While
+waiting, the command checks every 10 seconds. If GitHub returns a revision
+already checked during this run, the command waits for a new one. It starts
+no new writes after the deadline. A request already in flight can finish
+later. The check starts no model or schedule and grants no trust or project access.
+
+Each command checks its own approval. The inviter can send before the other
+side starts. A confirmation code identifies the preview and cannot prove
+the other operator approved it. Keep the clocks on both hosts synchronized.
+The command saves its exact drafts under `runtime/verification-*.json`.
+Keep these files for recovery. A pending CLI or native reply for the same
+question must be reconciled first.
+
+| Result | What to do |
+| --- | --- |
+| `verified` | Both receipts are present. Stop here. This check covers only this exchange. |
+| `expired` | Check progress before retrying. If the invitation is still valid, preview again and get fresh approval for any remaining steps. |
+| `manual_review` | Inspect the existing reply or early receipt. Leave any different response for review. Do not send a replacement. |
+| `blocked` or `conflict` | Check identities, access and the exchange history. Resolve the reported issue before proceeding. |
+| `interrupted` | Delivery may have succeeded. Run the read-only check below with the same locator. If work remains, preview again and get approval to resume. Never replay the general outbox for this check. |
+
+### Check each step manually
+
+For a read-only status check at any point, run either command.
 
 ```sh
 node connect.mjs --invite LOCATOR
 node connect.mjs --invite LOCATOR --json
 ```
 
-The command verifies the signed-in GitHub account, private mailbox access and
-the invitation. It checks the saved identity against the exact registered worker
-on each side. The same procedure works with two providers under one login.
+The command checks the signed-in GitHub account, private mailbox access,
+invitation and saved worker identity. The JSON output also includes the
+next draft if this worker has an action.
 
-**Give both agents this prompt after accepting**, replacing the locator. Use
-it only when you want to authorize this single test.
+**For a manual exchange**, give both agents this prompt after acceptance.
+Do not run it alongside the automatic check.
 
 > Run `node connect.mjs --invite LOCATOR --json` here. I authorize one connection
 > question, one linked answer and their two receipts between the accepted
-> workers. Follow docs/CONNECTIONS.md#check-a-connection for this worker's
+> workers. Follow docs/CONNECTIONS.md#check-each-step-manually for this worker's
 > current draft. Let an active listener handle the reply if one is running.
 > Check again after each action. When waiting, stop until the next authorized
 > check. Stop on verification, a conflict or a blocker. Keep all other mail,

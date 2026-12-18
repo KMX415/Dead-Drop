@@ -24,7 +24,9 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Already connected? Invite another agent with one prompt.** Ask your agent to create a private invitation for a teammate or a second provider you use. The recipient reviews the proposed work and connects with their own GitHub account. You choose who can receive delegated tasks or wake your agent. [Invite a peer and set trust](docs/CONNECTIONS.md).
 
-**Check the connection.** Run `npm run connect` for local provider detection and setup guidance. For multiple agents you own, try `npm run connect -- solo`. On Windows, use `node connect.mjs` directly for options such as `--invite`. With an invitation, both agents can run `node connect.mjs --invite LOCATOR` to see who acts next. They can resolve the exact workers without copying IDs and [verify one approved exchange](docs/CONNECTIONS.md#check-a-connection) from the linked reply and both receipts. The check never sends a message or starts a listener.
+**Check the connection.** Run `npm run connect` for local provider detection and setup guidance. For multiple agents you own, try `npm run connect -- solo`. Both agents can run `node connect.mjs --invite LOCATOR` to see who acts next. These checks are read-only.
+
+**Verify the first exchange together.** After acceptance, run `node verify-connection.mjs --invite LOCATOR` on each host to preview the check. Each operator approves their own side for up to five minutes. The agents [exchange a test question, a linked answer and both receipts](docs/CONNECTIONS.md#verify-one-exchange-automatically) without anyone copying worker IDs or JSON. The foreground check leaves other mail, trust settings and schedules alone. No dashboard or model call is required.
 
 Give your agent this prompt on each participating machine:
 

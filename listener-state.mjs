@@ -92,16 +92,20 @@ export async function acquireListener(directory) {
   };
 }
 
-export async function listenerStatus(directory, {includeBindings = false} = {}) {
+export async function listenerStatus(directory, {includeBindings = false, at = Date.now()} = {}) {
   const owner = await listenerOwner(directory);
   const data = await readJSON(join(directory, 'listener-state.json'));
   const current = owner?.running && data?.run === owner.name;
   if (!current) return {status: owner?.running ? 'starting' : 'stopped', lastCheckAt: data?.observedAt};
   const {observedAt, nextCheckAt, policy, counts, failures, reason, options, messagesOnly} = data;
   const stopping = await readJSON(join(directory, owner.name + '.stop'));
-  const stale = Date.now() > nextCheckAt + 60_000;
+  if (['once','watch'].includes(data.fixedExecution)) {
+    return {status:stopping?'stopping':'executing',pid:owner.pid,observedAt};
+  }
+  const stale = at > nextCheckAt + 60_000;
   const status = stopping ? 'stopping' : stale ? 'stale' : failures ? 'backoff' : 'running';
   return {status, pid: owner.pid, observedAt, nextCheckAt, policy, counts, failures, reason,
+    ...(data.executionWake===true && {executionWake:true,...(includeBindings && {executionBinding:data.executionBinding,monitorRun:data.monitorRun})}),
     ...(includeBindings && {run:data.run, binding:data.binding, nativeBinding:data.nativeBinding}),
     options, messagesOnly, nativeWake: data.nativeWake === true, signal: status === 'running' ? data.signal : null};
 }

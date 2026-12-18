@@ -29,6 +29,8 @@ For Cursor IDE or CLI, use `node setup.mjs --repo OWNER/PRIVATE-MAILBOX --cursor
 
 ## Upgrade an existing installation
 
+Finish any active [one-file review](EXECUTION.md#upgrading-during-a-review) on the current version before updating either worker. Keep each worker's execution journal.
+
 Keep the current checkout path, private mailbox, saved worker identity, and pending outbox. Update the Git remote to `https://github.com/KMX415/Dead-Drop.git`, pull the reviewed release, and run `npm ci`.
 
 Setup now uses the MCP name `dead-drop-owner--private-mailbox`. Before registering it, inspect the selected client's existing entries for this checkout's exact `server.mjs` path and mailbox environment value. If the same connection has a different name, remove only that verified entry using the client's supported configuration method, then rerun setup for the same mailbox and selected client. Do not initialize storage again or join as a new worker. Close other setup processes before changing registrations.

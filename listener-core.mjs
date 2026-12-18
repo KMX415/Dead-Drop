@@ -19,13 +19,13 @@ export function listenerOptions(input = {}) {
   return {preset, activeSeconds, idleSeconds};
 }
 
-function interval(options, elapsed) {
+export function interval(options, elapsed) {
   if (elapsed < 120_000) return options.activeSeconds;
   if (elapsed < 600_000) return Math.min(options.idleSeconds, Math.max(60, options.activeSeconds));
   return options.idleSeconds;
 }
 
-function failure(error, attempts, options) {
+export function failure(error, attempts, options) {
   const diagnostic = accessDiagnostic(error);
   const rateLimited = error.status === 429 || error.retryAfterMs > 0;
   const reason = diagnostic ?? (rateLimited ? 'GitHub rate limit. Waiting before retry.'

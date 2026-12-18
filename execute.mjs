@@ -34,7 +34,11 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   validateRepo(repo);validateWorker(saved,repo,saved?.login);
   if(config&&config.repo!==repo||store&&store.repo!==repo)throw new Error('Execution mailbox configuration mismatch');
   const api=runner??await import('./execution.mjs');
-  if(action==='status')return summary(await api.executionStatus(directory,now()));
+  if(action==='status') {
+    const result=summary(await api.executionStatus(directory,now()));
+    const {executionMonitoring}=await import('./execution-listener.mjs');
+    return {...result,...await executionMonitoring(directory,now())};
+  }
   if(action==='stop')return summary(await api.stopExecution(directory));
   store??=new GitHubStore(repo);
   const options={directory,env,store,now,invoke};
@@ -47,14 +51,21 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
     if(plan.confirm!==confirm)throw new ExecutionInputError('Plan changed. Run plan again and review the task, commit and limits before confirming.');
     return summary(await api.startExecution(proposed,confirm,options));
   }
-  if(action==='once')return summary(await api.executionStep(options));
-  // The runner binds this watch to one authorization under its worker lock.
-  options.watch={};
-  while(true) {
-    const result=await api.executionStep(options);
-    if(!['waiting','progress'].includes(result?.status))return summary(result);
-    await sleep(15000);
+  if(action==='listen') {
+    const {listenExecution}=await import('./execution-listener.mjs');
+    return summary(await listenExecution({...options,sleep}));
   }
+  if(action==='start') {
+    const target=await api.executionTarget(directory);
+    if(!target)throw new ExecutionInputError('Authorize a plan before starting the execution listener.');
+    const {startIndependent}=await import('./windows-listener.mjs');
+    const launched=await startIndependent({execution:true,roomId:target.config.roomId??undefined,
+      executionBinding:target.binding},{directory,env});
+    return {...summary(launched),independent:true,monitoring:launched.monitoring??true,
+      ...(Number.isSafeInteger(launched.pid)&&{pid:launched.pid})};
+  }
+  const {fixedExecution}=await import('./execution-listener.mjs');
+  return summary(await fixedExecution(action,api,options,sleep));
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url) {
   if(process.argv.length===3&&process.argv[2]==='--help')console.log(executionUsage);

@@ -95,13 +95,24 @@ Keep `--input` separate from individual plan flags. Inspect the plan before ente
 After each operator authorizes their own plan, run this command on each host.
 
 ```sh
-node execute.mjs watch
+node execute.mjs listen
 ```
 
-`watch` checks every 15 seconds after each step until completion, a stop, expiry, a hold or an error. Alternatively have an authorized host schedule call `node execute.mjs once` for one step at a time. Use a single consumer. Do not let a general wake process this task separately. No service or schedule is installed. A run receipt describes a CLI invocation and cannot attest to external scheduler history.
+Each listener checks the task immediately, follows the mailbox branch for changes and continues after its own progress. An unchanged mailbox normally needs only a revision check. The listener uses your [active and idle intervals](DELIVERY.md), rechecks the task at least every five minutes while online, and checks sooner when a delivery comes due. It stops at a decision, deadline, error or completed proposal. The listener never picks up a different task.
+
+**Keep it running after you close the launching app on Windows.** Use this command instead of `listen` after authorization.
+
+```sh
+node execute.mjs start --independent
+```
+
+This uses the [one-time Windows launch](DELIVERY.md#independent-start-on-windows). Stay signed in and keep the host awake. It does not restart after sign-out or reboot. Start a new listener for each newly authorized job. Builder and reviewer turns use Codex or Claude Code. The dispatcher uses no model. Cursor and Hermes support [consultations](NATIVE-WAKES.md) separately.
+
+Choose one consumer for the worker's inbox or room. Stop its signal or consultation listener first. If you use a host schedule, have it call `node execute.mjs once` for one step per check. The older `watch` command checks the whole task every 15 seconds. Neither option needs a dashboard. Do not process the task separately in a general wake.
 
 - **Limits.** Each worker can spend 1–20 model turns and allow 1–5 rounds. Failed local checks consume a turn. Submitting a repair after feedback consumes another round. Time, availability, trust, claims and policy still apply. A model call has at most two minutes and a worker lease lasts five minutes.
 - **Validation.** Files must be regular UTF-8 text up to 6,000 bytes at a full Git commit. Use a canonical absolute project path. Linked paths, submodules, symlinks and sensitive filenames are unsupported. Checks use literal `contains` and `excludes` values. Syntax can be `json`, `javascript` (module syntax check) or `text` (requires an assertion). Optional `jsonEquals` compares top-level scalar values. Neither model runs commands or project tests. Review and run the actual project suite before applying a proposal.
+- **Revisions.** Each model turn starts fresh. On a resubmission, the reviewer gets the new candidate and the round, action and summary of its own last change request. Dead Drop checks that feedback against the local receipt and the prior proposal. A missing or changed receipt stops the review. Other conversations and the full review history stay out of the prompt.
 - **Completion.** The reviewer checks the exact submitted content. Approval is tied to the proposal digest and task revision. The builder rechecks the content and saves `runtime/execution/ID.approved.json` with the file content, SHA-256, base and path. A completed review on the reviewer host can precede the builder's final check.
 
 ## Optional automatic assignment
@@ -112,7 +123,17 @@ A third worker can dispatch its own unassigned, ready task. It uses an active lo
 node execute.mjs plan --role dispatcher --task TASK_ID --path example.json --expires-at UTC_DEADLINE --max-attempts 3 --timeout-minutes 30
 ```
 
-The example shows the defaults. Choose 1–10 attempts and 1–1,440 minutes per attempt. In a JSON plan keep only `version`, `role`, `repo`, `agentId`, `roomId`, `taskId`, `path`, `expiresAt`, `maxAttempts` and `timeoutMinutes`. Use the same plan, authorize and watch commands. Each possible builder still needs local authorization for that exact task. A dispatcher stops after acceptance. It never takes over accepted work. The builder and reviewer continue independently.
+The example shows the defaults. Choose 1–10 attempts and 1–1,440 minutes per attempt. In a JSON plan keep only `version`, `role`, `repo`, `agentId`, `roomId`, `taskId`, `path`, `expiresAt`, `maxAttempts` and `timeoutMinutes`. Use the same plan, authorize and listen commands. Each possible builder still needs local authorization for that exact task. A dispatcher stops after acceptance. It never takes over accepted work. The builder and reviewer continue independently.
+
+## Upgrading during a review
+
+Finish open reviews on the current version before upgrading either worker.
+Older reviewers saved the change request without the local receipt needed
+to verify it on the next round. If a revision arrives after upgrading such
+a reviewer, it pauses with `operator_review_required` before another model
+call or mailbox write. Keep the journal under `runtime/execution/` and compare
+the previous request with the review history. Resolve the pending review
+with its operator. Never invent a receipt or reset the review budget.
 
 ## Check or stop
 
@@ -121,10 +142,13 @@ node execute.mjs status
 node execute.mjs stop
 ```
 
-Both work offline. `stop` records a local stop request. It cannot retract content already sent. One job can be active per checkout. A running `watch` exits if the active plan changes. Start a new watch for the next task. Preserve the files under `runtime/execution/`. Changing or reinstalling a plan must never reset a task budget.
+Both work offline. Check the job and its listener separately. A waiting job may have no listener. The worker run's `interactive` label covers CLI work, including task listeners. Check the listener status and local journal to verify how the job ran. Look for `"monitoring": true` in the status output or run `npm run hosts` to check the active channel. `stop` ends the current authorization locally. It cannot retract content already sent. One job can be active per checkout. A running `watch` exits if the active plan changes. Preserve the files under `runtime/execution/`. Changing or reinstalling a plan must never reset a task budget.
 
+- **Backoff** means a mailbox check failed. The listener delays further checks and still honors local stops and expiry. A missed deadline does not extend the plan.
+- **Stale** or **needs attention** means to check the listener, local authorization and saved receipts before restarting. Only failed revision checks retry automatically. See interrupted transport below for uncertain work.
 - **Waiting** means no turn was started on this check. Inspect the assignment, peer availability, current review or delivery deadline.
-- **Held or expired** means inspect the reason before acting. Check policy, contacts, active claims, worker runs, task revisions and review history. Resolve the issue explicitly. Never replace an exhausted cycle to evade its limits.
+- **Held or expired** means inspect the reason before acting. Check policy, contacts, active claims, worker runs, task revisions and review history. An exhausted review can leave a task in progress. In-progress and blocked tasks count toward that worker’s active task limit across rooms. Inspect assignments before starting another task. Resolve the issue explicitly. Never replace an exhausted cycle to evade its limits.
 - **Invalid provider input** means a file, assertion, task or review failed the provider input checks. Review the source privately. Keep sensitive text out of plans, feedback and shell history.
 - **Different scope** or **invalid state** means the saved proposal belongs to another worker or its journal failed validation. Return to the original checkout and inspect its saved identity and records before continuing.
-- **Interrupted transport** means inspect the mailbox and run `once` again with the same checkout to reconcile a saved response. If model dispatch was recorded without a verified response, the runner holds for a human decision. Inspect the provider session and unfinished [worker run](TEAM-GOALS.md) before any further work. No automatic retry can prove that a model call did not occur.
+- **Interrupted transport.** Stop any other consumer and inspect the mailbox and [worker run](TEAM-GOALS.md). Run `node execute.mjs once` from the same checkout to reconcile. If GitHub failed before dispatch, this step may start the original turn. If a validated answer was saved, it can be delivered without calling the model again. The account, task, lease and permissions must still match. A recorded dispatch with no verified answer requires a human decision. Inspect the provider session before proceeding.
+- **Mailbox visibility changed.** The listener stops if a revision check finds a public repository. Verify privacy and review access before starting it again.

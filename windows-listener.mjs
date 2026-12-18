@@ -14,6 +14,7 @@ import {openNative, readNative} from './native-wake.mjs';
 import {validateRoomId} from './rooms.mjs';
 import {normalizeAllowedTools} from './tool-access.mjs';
 import {sealProvider, restoreProvider} from './windows-provider.mjs';
+import {executionStatus, executionTarget} from './execution.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const runtime = join(root, 'runtime');
@@ -87,59 +88,108 @@ async function launch(id,folder,{config,env,binding}) {
   }
 }
 
+function validateMode({native,execution,executionBinding,roomId}) {
+  if (typeof native !== 'boolean' || typeof execution !== 'boolean' || (native && execution) ||
+      (roomId !== undefined && !native && !execution) ||
+      (execution ? typeof executionBinding !== 'string' || !/^[a-f0-9]{64}$/.test(executionBinding)
+        : executionBinding !== undefined)) throw new Error('Invalid listener mode or execution binding.');
+  if (roomId !== undefined) validateRoomId(roomId);
+}
+
+async function approvedExecution(directory,mode,saved) {
+  const target = await executionTarget(directory);
+  if (!target || target.binding !== mode.executionBinding || target.config.roomId !== (mode.roomId ?? null) ||
+      target.login !== saved.login || target.config.agentId !== saved.agentId || target.config.repo !== saved.repo) {
+    throw new Error('Check the approved execution plan, worker and room before starting.');
+  }
+  return target;
+}
+
 // Fail closed if an interactive launch would use a different worker, subset,
 // provider grant, GitHub credential override or Hermes key. Only compare hashes.
-async function scope(directory, native, roomId, id, env, current) {
-  if (typeof native !== 'boolean' || (roomId !== undefined && !native)) throw new Error('Invalid listener mode.');
-  if (roomId !== undefined) validateRoomId(roomId);
+async function scope(directory,mode,id,env,current,at=Date.now()) {
+  validateMode(mode);
+  const {native,execution,roomId} = mode;
+  if (execution && env.DEAD_DROP_TOOLS !== undefined) throw new Error('Restricted sessions cannot start execution.');
   const repo = configuredRepo(env);
   validateRepo(repo);
   const saved = current ?? await identity(directory,repo);
   if (saved.repo!==repo) throw new Error('Mailbox changed before startup.');
   const allowed = normalizeAllowedTools(env.DEAD_DROP_TOOLS);
   const grant = native ? await readNative(wakeDirectory(directory,roomId),saved,{roomId}) : null;
-  const auth = grant?.journal.binding ?? null;
+  const plan = execution ? await approvedExecution(directory,mode,saved) : null;
+  if (execution && !['waiting','progress'].includes((await executionStatus(directory,at)).status)) {
+    throw new Error('Execution is not active. Check the plan status and deadline.');
+  }
+  const auth = plan?.binding ?? grant?.journal.binding ?? null;
   const profile = [
     env.HOME || env.USERPROFILE, env.USERPROFILE, env.APPDATA, env.LOCALAPPDATA,
     env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_STATE_HOME, env.XDG_CACHE_HOME, env.XDG_RUNTIME_DIR,
     env.GH_CONFIG_DIR, env.GH_TOKEN, env.GITHUB_TOKEN, env.GH_HOST, env.DEAD_DROP_HERMES_KEY,
   ];
-  const binding = createHash('sha256').update(JSON.stringify([id,native,roomId,repo,saved.login,saved.agentId,allowed,auth,profile])).digest('hex');
-  return {binding,auth,worker:workerKey(saved),config:grant?.config};
+  const binding = createHash('sha256').update(JSON.stringify([id,execution?'execution':native,roomId,repo,saved.login,saved.agentId,allowed,auth,profile])).digest('hex');
+  // Dispatchers coordinate only. Never seal or launch a provider for them.
+  const config = plan?.config.role === 'dispatcher' ? undefined : plan?.config ?? grant?.config;
+  return {binding,auth,worker:workerKey(saved),config};
 }
 
 export async function launchBinding(directory,native,roomId,id,env=process.env) {
-  return (await scope(directory,native,roomId,id,env)).binding;
+  return (await scope(directory,{native,roomId,execution:false},id,env)).binding;
 }
 
-export async function startIndependent({native=false,roomId}={}, {
+export async function startIndependent({native=false,roomId,execution=false,executionBinding}={}, {
   platform=process.platform,directory=runtime,broker=launch,now=Date.now,sleep=delay,env=process.env,
 }={}) {
-  if (platform !== 'win32') throw new Error('--independent is for Windows. Use start on this platform.');
+  if (platform !== 'win32') throw new Error(execution ? 'Use node execute.mjs listen on this platform.' : '--independent is for Windows. Use start on this platform.');
   const id = randomUUID();
+  const mode = {native,roomId,execution,executionBinding};
   const target = wakeDirectory(directory,roomId);
-  const {binding,auth,worker,config} = await scope(directory,native,roomId,id,env);
+  const {binding,auth,worker,config} = await scope(directory,mode,id,env,undefined,now());
   const prior = await listenerOwner(target);
   if (prior?.running) throw new Error('Listener already running in this checkout');
+  const monitorRoot = join(directory,'execution','monitor');
+  if (execution && (await listenerOwner(monitorRoot))?.running) {
+    throw new Error('Execution monitor already running in this checkout');
+  }
   const folder = join(directory,'launch-'+id);
   await mkdir(folder);
   try {
     const sealed = await broker(id,folder,{config,env,binding});
     const hello = await readJSON(join(folder,'hello.json'));
     if (hello?.id !== id || !Number.isSafeInteger(hello.pid) || hello.pid <= 0) throw new Error('Invalid Windows launch handshake.');
-    await writeJSON(join(folder,'go.json'),{native,roomId,binding,until:now()+10000,sealed});
+    if (execution && (await scope(directory,mode,id,env,undefined,now())).binding !== binding) {
+      throw new Error('Execution scope changed during startup.');
+    }
+    await writeJSON(join(folder,'go.json'),{...mode,binding,until:now()+10000,sealed});
     const end = now()+90000;
     while (now()<end) {
       const error = await readJSON(join(folder,'error.json'));
+      // The child can legitimately finish before the first status poll.
+      // Verify local evidence. A handoff receipt is never a verdict.
+      if (execution && error?.stopped && error.pid === hello.pid && error.executionBinding === auth) {
+        await approvedExecution(directory,mode,await identity(directory,configuredRepo(env)));
+        const result = await executionStatus(directory,now());
+        if (['completed','held','expired','stopped'].includes(result.status)) {
+          return {...result,executionWake:true,monitoring:false,independent:true};
+        }
+      }
       if (error?.stopped) throw new Error('Listener stopped before startup was confirmed. Check status and any completed turns.');
       if (error) throw new Error(error.mismatch
         ? 'Windows user environment differs from this checkout. Check the mailbox, tool restrictions and saved credentials.'
         : 'Independent listener exited during startup. Check status and run in the foreground for diagnostics.');
-      const {run,nativeBinding,binding:workerBinding,...status} = await listenerStatus(target,{includeBindings:true});
+      const {run,nativeBinding,monitorRun,executionBinding:activePlan,binding:workerBinding,...status} =
+        await listenerStatus(target,{includeBindings:true});
       if (status.pid === hello.pid && run && run !== prior?.name && status.nativeWake === native &&
+          (execution ? status.executionWake === true && activePlan === auth : !status.executionWake) &&
           workerBinding === worker && Number.isFinite(status.observedAt) && Number.isFinite(status.nextCheckAt) &&
           (!native || nativeBinding === auth) && ['running','backoff'].includes(status.status)) {
-        return {...status,independent:true};
+        if (!execution) return {...status,independent:true};
+        // The channel alone cannot prove this child still owns the execution plan.
+        const monitor = await listenerOwner(monitorRoot);
+        if (monitor?.running && monitor.name === monitorRun && monitor.pid === hello.pid) {
+          return {status:status.status,pid:status.pid,observedAt:status.observedAt,nextCheckAt:status.nextCheckAt,
+            executionWake:true,monitoring:status.status==='running',independent:true};
+        }
       }
       await sleep(100);
     }
@@ -167,18 +217,33 @@ async function boot(id) {
     // The launching app might disappear immediately after authorization.
     // Consume the envelope before opening the listener, even on rejection.
     await unlink(join(folder,'go.json')).catch(err=>{if(err.code!=='ENOENT')throw err;});
-    const {native,roomId,binding,until,sealed} = go;
+    const {native,execution,executionBinding,roomId,binding,until,sealed} = go;
+    const mode = {native,execution,executionBinding,roomId};
     mismatch = true;
+    validateMode(mode);
     if (!Number.isSafeInteger(until) || until<Date.now() || until>deadline+10000) throw new Error(timeout);
-    const launchContext = native ? await restoreProvider(sealed,process.env,id,binding) : null;
+    const launchContext = native || (execution && sealed!==undefined)
+      ? await restoreProvider(sealed,process.env,id,binding) : null;
     const env = launchContext?.env ?? process.env;
-    // Check the effective identity inside the listener lock, before its first probe.
-    await runListener({directory:runtime,roomId,emit:()=>{},openConsumer:async context=>{
-      const live = await scope(runtime,native,roomId,id,env,context.saved);
+    const verifyLaunch = async saved=>{
+      const live = await scope(runtime,mode,id,env,saved);
       if (binding!==live.binding || live.config?.provider!==launchContext?.provider || Date.now()>until) {
         throw new Error('Different Windows launch environment');
       }
       mismatch = false;
+      return live;
+    };
+    if (execution) {
+      await verifyLaunch();
+      const {listenExecution} = await import('./execution-listener.mjs');
+      await listenExecution({directory:runtime,env,expectedBinding:executionBinding,
+        cliDirectory:launchContext?.cliDirectory,verifyLaunch:()=>verifyLaunch()});
+      await writeJSON(join(folder,'error.json'),{stopped:true,executionBinding,pid:process.pid}).catch(()=>{});
+      return;
+    }
+    // Check the effective identity inside the listener lock, before its first probe.
+    await runListener({directory:runtime,roomId,emit:()=>{},openConsumer:async context=>{
+      const live = await verifyLaunch(context.saved);
       if (!native) return;
       const consumer = await openNative({...context,env},{cliDirectory:launchContext.cliDirectory});
       if (consumer.binding!==live.auth) throw new Error('Wake authorization changed before launch');

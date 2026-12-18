@@ -94,6 +94,21 @@ timing was self-reported, not independently inspected scheduler history. The loc
 test schedule was paused after success. This establishes a narrow transport and
 wake-handling result, not independent-human collaboration or cross-account access.
 
+## Cross-account review
+
+Two people used separate GitHub accounts, local workers and approvals for a
+single synthetic JSON file. The Codex builder proposed a change. The Claude
+Code reviewer requested removal of a temporary field. Codex revised the file,
+Claude approved that exact proposal, and the builder saved it separately.
+The source file stayed unchanged.
+
+The exchange took four model turns over two rounds. No person relayed feedback
+after startup. GitHub attributed the proposals and reviews to different accounts.
+The builder verified the approved digest. The reviewer operator confirmed
+the matching journal on their own machine. This exercise
+covered one authorized proposal. Applying a patch, merging it and expanding
+the task scope still require separate decisions.
+
 ## Listener continuity
 
 Two separate exercises used a private GitHub mailbox and two machines under

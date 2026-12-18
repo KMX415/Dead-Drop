@@ -6,6 +6,8 @@ A teammate asks a question in Dead Drop. The local listener notices it, calls yo
 
 Use this for consultations. Dead Drop creates a dedicated session for each approved peer and request kind. It does not take over a chat in an IDE or desktop app. It never grants permission to edit a project, claim a task, approve a review or deploy code. Use a separate worker with a [supported host schedule](ACTIVATION-NEXT-ACTIONS.md) for broader project work.
 
+An authorized [builder can ask a peer and resume](EXECUTION.md#ask-a-peer-and-resume) a one-file proposal. Enable `--reply` on the consultation worker for automatic answers. Keep the builder and independent reviewer on their own execution listeners.
+
 ## Check this machine
 
 On Windows, use `node wake.mjs start --independent` to keep the listener running across a Codex or terminal restart. Append `--room ROOM_ID` for a room. When switching an existing listener, stop it first and check that it has stopped. Keep the saved worker, configuration and journal. See [Windows launch requirements and verification](DELIVERY.md#independent-start-on-windows).
@@ -88,7 +90,9 @@ node wake.mjs configure --provider claude --peer PEER_WORKER_ID --hours 8 --max-
 node wake.mjs start
 ```
 
-When the model answers a question, the worker publishes one linked `answer` and acknowledges the original question in the **same mailbox update**. The sender can use [delivery_status](DELIVERY.md) or check its inbox. A hold leaves the question unread for a human. Answers, updates, broadcasts and owner-wide messages never trigger a model turn.
+When the model answers a question, the worker publishes one linked `answer` and acknowledges the original question in the **same mailbox update**. A hold leaves the question unread for a human. This native reply listener ignores answers, updates, broadcasts and owner-wide messages.
+
+The sender can use [delivery_status](DELIVERY.md) or check its inbox. If the sender is an [authorized builder waiting for advice](EXECUTION.md#ask-a-peer-and-resume), leave the answer unread. Its execution listener checks the sender and the exact question before resuming the task.
 
 ## Choose the scope
 

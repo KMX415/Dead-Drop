@@ -20,7 +20,7 @@ function summary(result) {
       output.sha256=result.sha256;
       output.output=result.output;
     }
-    for(const key of ['turns','round','rounds','attempts','maxTurns','maxRounds','remainingTurns','stopped','authorized'])if(typeof result[key]==='boolean'||Number.isSafeInteger(result[key]))output[key]=result[key];
+    for(const key of ['turns','round','rounds','attempts','maxTurns','maxRounds','questions','maxQuestions','remainingTurns','stopped','authorized'])if(typeof result[key]==='boolean'||Number.isSafeInteger(result[key]))output[key]=result[key];
   }
   return output;
 }
@@ -34,6 +34,7 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   validateRepo(repo);validateWorker(saved,repo,saved?.login);
   if(config&&config.repo!==repo||store&&store.repo!==repo)throw new Error('Execution mailbox configuration mismatch');
   const api=runner??await import('./execution.mjs');
+  if(action==='decision')return api.executionStatus(directory,now(),{decision:true});
   if(action==='status') {
     const result=summary(await api.executionStatus(directory,now()));
     const {executionMonitoring}=await import('./execution-listener.mjs');

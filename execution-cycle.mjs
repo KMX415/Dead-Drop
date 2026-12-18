@@ -4,6 +4,7 @@ import {digest,contentHash,packet,submission,requireThat} from './execution-plan
 import {validateCandidate,readSource} from './execution-files.mjs';
 import {promptFor,requestChange} from './execution-model.mjs';
 import {publish,reserve,verifyLease,runFor,receipt,finish} from './execution-store.mjs';
+import {askLimit,canAsk,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
 
 const subject=({task,cycle})=>digest([task,cycle]);
 function restrict(ctx,snapshot,lease=false) {
@@ -62,8 +63,13 @@ async function reconcile(ctx,snapshot,run) {
   receipt(run,pending);
   const answer=pending.answer;
   const {cycle}=snapshot;
+  if(c.consultation)reconcileConsultation(j,snapshot,run,ctx.now());
   delete j.pending;
-  if(answer.action==='hold')return save('held','provider_requested_decision');
+  if(answer.action==='ask')return save('waiting','awaiting_answer');
+  if(answer.action==='hold') {
+    if(c.consultation)j.decision=answer.summary;
+    return save('held',answer.limit??'provider_requested_decision');
+  }
   if(answer.action==='retry') {
     j.retry=answer;
     return j.turns>=c.maxTurns?save('held','validation_budget'):save('progress','repair_validation');
@@ -96,14 +102,17 @@ async function deliver(ctx,snapshot) {
   requireThat(pending.subject===subject(snapshot) && pending.answerHash===digest(answer),'Pending result changed');
   const builder=c.role==='builder';
   const retry=answer.action==='retry', hold=answer.action==='hold';
-  if(!retry && !hold) {
+  const ask=answer.action==='ask';
+  requireThat(!ask || c.consultation,'Unexpected consultation');
+  if(!retry && !hold && !ask) {
     const content=builder?answer.content:submission(c,j,task,cycle).content;
     requireThat((await validateCandidate(c,content)).passed,'Candidate did not pass independent checks');
   }
   const guarded=restrict(ctx,snapshot,true);
   await publish(guarded,async({original,root,box})=>{
     const run=verifyLease(original,c,pending,ctx.now());
-    if(!retry && !hold) {
+    const questionHash=c.consultation ? await stageConsultation(j,ctx.scope(original),box,ctx.now()) : undefined;
+    if(!retry && !hold && !ask) {
       const request_id=pending.id+'-review';
       const common={agent_id:c.agentId,request_id,summary:answer.summary};
       if(builder) {
@@ -123,7 +132,8 @@ async function deliver(ctx,snapshot) {
       }
     }
     await finish(root,c,pending,run,hold?'blocked':retry?'failed':'completed',
-      hold?'Operator decision required':retry?'Local checks failed':'Review transition recorded');
+      hold?'Operator decision required':retry?'Local checks failed':ask?'Question sent to approved peer':'Review transition recorded',
+      questionHash);
   });
   // Reconcile on a fresh snapshot, including when another host responded fast.
   const {state}=await ctx.store.read();
@@ -150,7 +160,7 @@ function priorCorrection(c,j,task,cycle) {
   return {round:prior.round,action:prior.action,summary:prior.summary};
 }
 
-async function modelTurn(ctx,snapshot,previous,previousReview) {
+async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   const {config:c,journal:j,now,persist,store,save}=ctx;
   const pending=j.pending;
   const guarded=restrict(ctx,snapshot,true);
@@ -158,7 +168,7 @@ async function modelTurn(ctx,snapshot,previous,previousReview) {
   const source=await verifiedSource(ctx);
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
   const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
-  const input={role:c.role,path:c.path,source,task,previousReview,candidate:j.retry?.content??previous?.content,
+  const input={role:c.role,path:c.path,source,task,previousReview,consultation,candidate:j.retry?.content??previous?.content,
     feedback:j.retry?.summary??feedback,checks:c.checks};
   // A new candidate or review may contain rejected data even after a safe plan.
   // Check the complete prompt before starting a shared run or acquiring a claim.
@@ -167,31 +177,31 @@ async function modelTurn(ctx,snapshot,previous,previousReview) {
   const lease=await reserve(restrict(ctx,snapshot),pending);
   const timeoutMs=Math.min(120000,lease.leaseUntil-now(),Date.parse(c.expiresAt)-now());
   const abort=new AbortController();
-  const timer=setInterval(async()=>{
-    try {
-      if(ctx.reservedState)await guarded.guard(ctx.reservedState);
-      else await ctx.local();
-    }catch{abort.abort();}
-  },1000);
-  timer.unref();
-  let preflightError;
+  let timer,checking,preflightError;
   const beforeDispatch=async()=>{
     let latest;
     try {
       requireThat(await store.verify()===ctx.login,'Account changed before dispatch');
       latest=(await store.read()).state;
+      await guarded.guard(latest);
     } catch (error) {
       // The provider boundary redacts guard errors. Keep our own read failure
       // for the engine to classify without trusting an error from the model.
       preflightError=error;
       throw error;
     }
-    await guarded.guard(latest);
     ctx.reservedState=latest;
     requireThat(pending.stage==='prepared' && j.turns<c.maxTurns,'Turn already spent');
     pending.stage='dispatched';
     j.turns++;
     await persist();
+    // The guard compares the in-memory journal with disk. Start only once
+    // the dispatch is durable and finish any in-flight check before saving
+    // the result, so it cannot mistake our own transition for an edit.
+    timer=setInterval(()=>{
+      checking??=guarded.guard(latest).catch(()=>abort.abort()).finally(()=>{checking=undefined;});
+    },1000);
+    timer.unref();
   };
   let answer;
   try {
@@ -200,9 +210,16 @@ async function modelTurn(ctx,snapshot,previous,previousReview) {
   } catch (error) {
     if(error?.code==='DISPATCH_BLOCKED' && preflightError)throw preflightError;
     throw error;
-  } finally { clearInterval(timer); }
+  } finally {
+    clearInterval(timer);
+    await checking;
+  }
   requireThat(!abort.signal.aborted && pending.stage==='dispatched','Dispatch interrupted');
   await guarded.guard(ctx.reservedState);
+  if(answer.action==='ask') {
+    const limit=askLimit(j,snapshot.cycle,consultation.exchanges,answer.summary);
+    if(limit)answer={action:'hold',limit,summary:answer.summary};
+  }
   if(answer.action==='propose') {
     const {failures}=await validateCandidate(c,answer.content);
     if(answer.content===source)failures.push('File did not change');
@@ -257,11 +274,18 @@ export async function runCycle(ctx,root,snapshot) {
   }
   if(j.turns>=c.maxTurns)return save('held','turn_budget');
   const previousReview=priorCorrection(c,j,task,cycle);
+  const conversation=readConsultation(j,snapshot,ctx.now());
+  if(conversation?.waiting) {
+    const waiting=await save('waiting','awaiting_answer');
+    return ctx.monitorRun && conversation.checkAt ? {...waiting,checkAt:conversation.checkAt} : waiting;
+  }
+  const consultation=conversation && {canAsk:canAsk(j,cycle),exchanges:conversation.exchanges};
   const version=subject(snapshot);
   if(j.pending)requireThat(j.pending.subject===version && j.pending.stage==='prepared','Check the interrupted turn');
   else {
-    j.pending={stage:'prepared',id:randomUUID(),subject:version,proposal:previous?.id};
+    j.pending={stage:'prepared',id:randomUUID(),subject:version,proposal:previous?.id,
+      ...(conversation && {consultation:conversation.binding})};
     await persist();
   }
-  return modelTurn(ctx,snapshot,previous,previousReview);
+  return modelTurn(ctx,snapshot,previous,previousReview,consultation);
 }

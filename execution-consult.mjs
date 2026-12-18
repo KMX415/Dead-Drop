@@ -1,0 +1,127 @@
+import {digest} from './execution-plan.mjs';
+import {consultationText} from './execution-model.mjs';
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const conflict = () => { throw Object.assign(new Error('Check the original consultation and its linked answer.'),{code:'CONSULTATION_CONFLICT'}); };
+const check = ok => { if (!ok) conflict(); };
+const normalized = text => text.trim().replace(/\s+/g,' ').toLowerCase();
+const questionKey = pending => pending.id+'-question';
+
+// A recipient can acknowledge a message later. Pin all other delivery fields.
+function fingerprint(m) {
+  return digest([m.id,m.sequence,m.createdAt,m.from,m.owner,m.to,m.kind,m.depth,m.replyTo,m.requestId,m.body]);
+}
+
+function validate(messages,m,from,to,kind,parent,now) {
+  check(m && typeof m.id==='string' && uuid.test(m.id) && m.from===from &&
+    m.owner===from.split('/')[0] && m.to===to && m.kind===kind &&
+    m.depth===(parent ? parent.depth+1 : 0) && m.replyTo===(parent?.id??null) &&
+    Number.isSafeInteger(m.createdAt) && m.createdAt>=0 && m.createdAt<=now &&
+    Number.isSafeInteger(m.sequence) && m.sequence>(parent?.sequence??0) &&
+    (!parent || (m.createdAt>=parent.createdAt && messages.indexOf(m)>messages.indexOf(parent))) &&
+    typeof m.requestId==='string' && m.requestId.trim()===m.requestId && m.requestId.length>0 && m.requestId.length<=120 &&
+    messages.filter(x=>x.id===m.id || x.sequence===m.sequence || (x.from===from && x.requestId===m.requestId)).length===1 &&
+    Array.isArray(m.acknowledgedBy) && (!m.acknowledgedBy.length ||
+      (m.acknowledgedBy.length===1 && m.acknowledgedBy[0]===to)));
+  try { consultationText(m.body,kind==='question'?500:4000); } catch { conflict(); }
+}
+
+// Read the task's own chain only. An unrelated answer is never a wake signal.
+// On recovery, an already published worker receipt requires the matching ack.
+export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) {
+  const {agentId,consultation}=j.config;
+  if (!consultation) return;
+  const {peerId,maxQuestions}=consultation;
+  const trail=j.questions??[], exchanges=[], proof=[];
+  check(Array.isArray(trail) && trail.length<=maxQuestions && trail.length<=j.turns);
+  const {messages}=state;
+  let lastAnswer, consume;
+  for (const [index,record] of trail.entries()) {
+    const question=messages.find(m=>m.from===agentId && m.requestId===record.requestId);
+    validate(messages,question,agentId,peerId,'question',lastAnswer,now);
+    check(fingerprint(question)===record.question);
+    if (!record.answer) {
+      // Publishing a proposal advances the task and creates a review. Only
+      // a verified finish receipt can stand in for the pre-write snapshot.
+      const submitted=committed && j.pending.answer.action==='propose';
+      check(index===trail.length-1 && (submitted ? record.subject===j.pending.subject :
+        !cycle && record.subject===digest([task,cycle])));
+    }
+    const key='wake-reply-'+question.id;
+    const matches=messages.filter(m=>m.replyTo===question.id || (m.from===peerId && m.requestId===key));
+    if (!matches.length) {
+      check(!record.answer && !j.pending);
+      return {waiting:true};
+    }
+    check(matches.length===1);
+    const [answer]=matches;
+    // A peer's clock may be slightly ahead. Wait until local time catches
+    // up before spending a turn. Never move the authorized deadline.
+    const canWait=!record.answer && !j.pending;
+    validate(messages,answer,peerId,agentId,'answer',question,canWait ? now+30000 : now);
+    check(!answer.requestId.startsWith('wake-reply-') || answer.requestId===key);
+    const hash=fingerprint(answer);
+    if (record.answer) check(record.answer===hash);
+    else consume=answer.id;
+    check(Boolean(answer.acknowledgedBy.length)===Boolean(record.answer || committed));
+    // Another consumer may have replied without acknowledging the answer.
+    // Only the next recorded question (or its just-committed receipt) belongs here.
+    const next=trail[index+1]?.requestId ??
+      (committed && j.pending.answer.action==='ask' ? questionKey(j.pending) : undefined);
+    const children=messages.filter(m=>m.replyTo===answer.id);
+    check(next ? children.length===1 && children[0].from===agentId && children[0].requestId===next :
+      children.length===0);
+    if(answer.createdAt>now)return {waiting:true,checkAt:answer.createdAt};
+    exchanges.push({question:question.body,answer:answer.body});
+    proof.push([record.question,hash]);
+    lastAnswer=answer;
+  }
+  const binding=digest(proof);
+  if (j.pending) check(j.pending.consultation===binding);
+  return {binding,consume,exchanges,lastAnswer,answerHash:proof.at(-1)?.[1]};
+}
+
+export function canAsk(j,cycle) {
+  return !cycle && (j.questions?.length??0)<j.config.consultation.maxQuestions && j.turns+1<j.config.maxTurns;
+}
+
+// Called after the current turn is charged. A question always needs another
+// authorized turn for the response. No question may bypass independent review.
+export function askLimit(j,cycle,exchanges,summary) {
+  if (cycle || !j.config.consultation || exchanges.length>=j.config.consultation.maxQuestions ||
+      j.turns>=j.config.maxTurns) return 'question_budget';
+  if (exchanges.some(e=>normalized(e.question)===normalized(summary))) return 'repeated_question';
+}
+
+// Stage both the inbound receipt and any follow-up in the same snapshot as
+// the run result and claim release. A CAS retry never calls a model.
+export async function stageConsultation(j,scope,box,now) {
+  const {agentId,consultation}=j.config;
+  const {pending}=j;
+  const {consume,lastAnswer,exchanges}=readConsultation(j,scope,now);
+  if (consume) await box.acknowledge({agent_id:agentId,message_id:consume});
+  if (pending.answer.action!=='ask') return;
+  const body=pending.answer.summary;
+  check(!askLimit(j,scope.cycle,exchanges,body));
+  const request_id=questionKey(pending);
+  check(!scope.state.messages.some(m=>m.from===agentId && m.requestId===request_id));
+  const question=await box.send({agent_id:agentId,to:consultation.peerId,kind:'question',body,
+    request_id,reply_to:lastAnswer?.id});
+  return fingerprint(question);
+}
+
+export function reconcileConsultation(j,snapshot,run,now) {
+  const {consume,answerHash,lastAnswer,exchanges}=readConsultation(j,snapshot,now,{committed:true});
+  const pending=j.pending;
+  if (consume) j.questions.at(-1).answer=answerHash;
+  if (pending.answer.action!=='ask') return;
+  const {state,task,cycle}=snapshot, {agentId,consultation}=j.config;
+  check(run.status==='completed' && pending.subject===digest([task,cycle]) &&
+    !askLimit(j,cycle,exchanges,pending.answer.summary));
+  const requestId=questionKey(pending);
+  const question=state.messages.find(m=>m.from===agentId && m.requestId===requestId);
+  validate(state.messages,question,agentId,consultation.peerId,'question',lastAnswer,now);
+  check(question.body===pending.answer.summary && fingerprint(question)===run.resultEvidence[1]);
+  j.questions??=[];
+  j.questions.push({subject:pending.subject,requestId,question:fingerprint(question)});
+}

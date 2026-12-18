@@ -7,7 +7,10 @@ import {validatePolicy,relativePath,within} from './coordination.mjs';
 import {contactReader} from './contacts.mjs';
 import {Mailbox} from './mailbox.mjs';
 import {roomTarget} from './room-tools.mjs';
-import {authorizeExecution} from './execution-access.mjs';
+import {authorizeExecution,authorizeConsultation} from './execution-access.mjs';
+import {readConsultation} from './execution-consult.mjs';
+import {safeNativeText} from './native-selection.mjs';
+import {fileText} from './execution-model.mjs';
 import {digest,inspectPlan,scoped,taskDigest,validateJob,requireThat} from './execution-plan.mjs';
 import {runCycle} from './execution-cycle.mjs';
 
@@ -16,12 +19,13 @@ const terminal = new Set(['held','expired','stopped','completed']);
 // Treat journal fields as untrusted even when the immutable plan matches.
 const reasons = {
   waiting: ['authorized','awaiting_assignment','awaiting_acceptance','awaiting_submission','awaiting_revision',
-    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder'],
+    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder','awaiting_answer'],
   progress: ['accepted','routed','repair_validation','review_requested','changes_requested'],
   completed: ['proposal_approved','review_approved','delivery_accepted'],
   held: ['provider_requested_decision','validation_budget','review_budget','invalid_submission','review_cancelled',
     'review_exhausted','task_unavailable','unexpected_review_phase','turn_budget','delivery_budget',
-    'unknown_provider_outcome','operator_review_required','invalid_provider_input'],
+    'unknown_provider_outcome','operator_review_required','invalid_provider_input',
+    'question_budget','repeated_question','consultation_conflict'],
   expired: ['deadline'],
   stopped: ['operator_stop'],
 };
@@ -34,6 +38,10 @@ function validateProgress(j) {
     (routing ? j.turns===0 && j.round===0 && c.maxTurns===undefined && c.maxRounds===undefined :
       integer(c.maxTurns,1,20) && integer(c.maxRounds,1,5) &&
       integer(j.turns,0,c.maxTurns) && integer(j.round,0,c.maxRounds)) &&
+    (c.consultation===undefined || (c.role==='builder' && integer(c.consultation?.maxQuestions,1,2))) &&
+    (j.questions===undefined || (c.consultation && Array.isArray(j.questions) &&
+      j.questions.length<=c.consultation.maxQuestions && j.questions.length<=j.turns)) &&
+    (j.reason!=='awaiting_answer' || j.questions?.length && !j.questions.at(-1).answer) &&
     (j.approvedHash===undefined || typeof j.approvedHash==='string' && /^[a-f0-9]{64}$/.test(j.approvedHash)),
     'Invalid execution progress. Inspect the saved journal.');
 }
@@ -73,9 +81,24 @@ async function checkMonitor(directory,monitorRun) {
 function view(j) {
   return {status:j.status,role:j.config.role,turns:j.turns,maxTurns:j.config.maxTurns,
     round:j.round,maxRounds:j.config.maxRounds,reason:j.reason,sha256:j.approvedHash,
+    ...(j.config.consultation && {questions:j.questions?.length??0,maxQuestions:j.config.consultation.maxQuestions}),
     ...(j.approvedHash && {output:'runtime/execution/'+j.id+'.approved.json'})};
 }
-export async function executionStatus(directory,at=Date.now()) {
+// Only an explicit local inspection can display a model's decision request.
+// Keep the ordinary status, listener logs and mailbox receipts free of this text.
+function decisionDetails(report,j) {
+  if(!j.config.consultation || !['held','expired'].includes(report.status))return report;
+  const next=report.status==='expired'?'Review the deadline and any unanswered question. No further turns are authorized.':
+    report.reason==='consultation_conflict'?'Check the task revision, linked messages and receipts before taking any action.':
+    'Review the task and local journal. The builder stopped. Do not reset the budget or resend the question.';
+  const result={...report,next};
+  if(['question_budget','repeated_question','provider_requested_decision'].includes(report.reason) &&
+      safeNativeText(j.decision,500) && j.decision.isWellFormed()) {
+    try { result.untrustedSummary=fileText(j.decision); } catch { /* Omit unsafe local text. */ }
+  }
+  return result;
+}
+export async function executionStatus(directory,at=Date.now(),{decision=false}={}) {
   let job;
   try {
     job=await active(directory);
@@ -88,9 +111,9 @@ export async function executionStatus(directory,at=Date.now()) {
   const report=view(job.journal);
   if(!terminal.has(report.status)) {
     if(await localRecord(job.stop))return {...report,status:'stopped',reason:'operator_stop'};
-    if(at>=Date.parse(job.journal.config.expiresAt))return {...report,status:'expired',reason:'deadline'};
+    if(at>=Date.parse(job.journal.config.expiresAt))Object.assign(report,{status:'expired',reason:'deadline'});
   }
-  return report;
+  return decision ? decisionDetails(report,job.journal) : report;
 }
 export async function stopExecution(directory) {
   const job=await active(directory);
@@ -231,7 +254,12 @@ async function advance(options,job) {
     const reviewer=c.role==='reviewer';
     const peerId=reviewer?task.assigneeId:j.reviewerId;
     const {reviewerId}=authorizeExecution({state,actorId:c.agentId,login,task,policy:currentPolicy,
-      book,now:now(),role:c.role,path:c.path,peerId});
+      book,now:now(),role:c.role,path:c.path,peerId,consultantId:c.consultation?.peerId});
+    if(c.consultation) {
+      authorizeConsultation({state,actorId:c.agentId,login,repo:c.repo,peerId:c.consultation.peerId,
+        path:c.path,book,now:now(),task});
+      readConsultation(j,{state,task,cycle},now());
+    }
     if(cycle) {
       requireThat(cycle.reviewerId===reviewerId && cycle.builderId===task.assigneeId &&
         cycle.round>=1 && cycle.round<=cycle.maxRounds && cycle.maxRounds<=c.maxRounds &&
@@ -257,7 +285,10 @@ async function advance(options,job) {
   const snapshot=scoped(state,c,login);
   requireThat(taskDigest(snapshot.task)===j.taskHash,'Execution task changed');
   if(c.role==='dispatcher')return dispatch(ctx,snapshot);
-  if(!snapshot.task.assigneeId && snapshot.task.status==='ready')return save('waiting','awaiting_assignment');
+  if(!snapshot.task.assigneeId && snapshot.task.status==='ready') {
+    requireThat(!j.pending && !j.questions?.length,'Task reassigned during execution');
+    return save('waiting','awaiting_assignment');
+  }
   if(c.role==='reviewer' && !snapshot.cycle && ['ready','in_progress'].includes(snapshot.task.status))
     return save('waiting','awaiting_submission');
   return runCycle(ctx,state,snapshot);
@@ -291,7 +322,8 @@ export async function executionStep(options) {
       if(terminal.has(saved.status))return view(saved);
       const expired=options.now()>=Date.parse(saved.config.expiresAt);
       saved.status=expired?'expired':'held';
-      saved.reason=expired?'deadline':saved.pending?.stage==='dispatched'?'unknown_provider_outcome':'operator_review_required';
+      saved.reason=expired?'deadline':saved.pending?.stage==='dispatched'?'unknown_provider_outcome':
+        error?.code==='CONSULTATION_CONFLICT'?'consultation_conflict':'operator_review_required';
       await writeJSON(fresh.file,saved);
       return view(saved);
     }

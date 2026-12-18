@@ -7,12 +7,14 @@ import {workflowDefaults} from './workflow-defaults.mjs';
 export const executionUsage = [
   'node execute.mjs plan --role builder|reviewer|dispatcher --task ID --path FILE --expires-at UTC [--room ID]',
   '  Builders and reviewers also need --project DIR --base HEAD|FULL_SHA --provider codex|claude --syntax json|javascript|text --share-file',
+  '  Builders may opt in with --consult-peer WORKER_ID [--max-questions 1|2]. Each question uses one turn. Reserve another for the proposal.',
   '  Optional limits --max-turns 3 --max-rounds 2. Text requires at least one assertion.',
   '  Repeat --contains TEXT, --excludes TEXT, --json-equals count=2 or --json-string label=demo.',
   '  Dispatcher limits default to --max-attempts 3 --timeout-minutes 30.',
   '  Alternatively, use node execute.mjs plan --input FILE for a complete JSON plan.',
   'Review the plan, then repeat the same options with authorize in place of plan and add --confirm DIGEST.',
   'node execute.mjs once | watch | status | stop',
+  'node execute.mjs decision   Inspect a held consultation locally. May show private, untrusted model text.',
   'node execute.mjs listen   Follow just the locally authorized plan until it stops or expires.',
   'node execute.mjs start --independent   Windows only. Continue after the launching app closes.',
   'Only once, watch, listen and start run work. Proposals share file content with the provider and private mailbox.',
@@ -28,9 +30,10 @@ function check(ok, message) {
 const common = ['role','task','path','expires-at','room'];
 const dispatch = ['max-attempts','timeout-minutes'];
 const model = ['project','base','provider','syntax','max-turns','max-rounds'];
+const consultation = ['consult-peer','max-questions'];
 const assertions = ['contains','excludes','json-equals','json-string'];
 const options = {
-  ...Object.fromEntries(['input','confirm',...common,...dispatch,...model].map(k => [k,{type:'string'}])),
+  ...Object.fromEntries(['input','confirm',...common,...dispatch,...model,...consultation].map(k => [k,{type:'string'}])),
   ...Object.fromEntries(assertions.map(k => [k,{type:'string',multiple:true}])),
   'share-file':{type:'boolean'},
 };
@@ -40,11 +43,11 @@ export function parseExecutionArgs([action,...args]) {
     check(args.length===1&&args[0]==='--independent','Use start --independent on Windows.');
     return {action};
   }
-  if (['once','watch','listen','status','stop'].includes(action)) {
+  if (['once','watch','listen','status','decision','stop'].includes(action)) {
     check(!args.length,'This command accepts no options.');
     return {action};
   }
-  check(['plan','authorize'].includes(action),'Choose plan, authorize, once, watch, listen, start, status or stop.');
+  check(['plan','authorize'].includes(action),'Choose plan, authorize, once, watch, listen, start, status, decision or stop.');
   let parsed;
   try { parsed = parseArgs({args,options,tokens:true}); }
   catch { throw new ExecutionInputError('Unknown option or missing value.'); }
@@ -64,7 +67,11 @@ export function parseExecutionArgs([action,...args]) {
   }
   check(['builder','reviewer','dispatcher'].includes(flags.role),'Choose --role builder, reviewer or dispatcher.');
   const routing = flags.role==='dispatcher';
-  const allowed = routing ? dispatch : [...model,...assertions,'share-file'];
+  if (consultation.some(k=>seen.has(k))) {
+    check(flags.role==='builder','Only builders may use --consult-peer and --max-questions.');
+    check(flags['consult-peer']?.trim(),'Specify --consult-peer with an exact worker ID.');
+  }
+  const allowed = routing ? dispatch : [...model,...assertions,...consultation,'share-file'];
   check(Object.keys(flags).every(k=>common.includes(k)||allowed.includes(k)),
     routing ? 'Dispatchers only take task, path, expiry, room and delivery limits.' : 'Only dispatchers take delivery limits.');
   for (const key of ['task','path','expires-at',...(routing?[]:['project','base','provider','syntax'])]) {
@@ -123,6 +130,9 @@ export async function jobFromFlags(flags,saved) {
     job.shareFile = flags['share-file'];
     job.maxTurns = number(flags,'max-turns',3,20);
     job.maxRounds = number(flags,'max-rounds',2,5);
+    if (flags['consult-peer']!==undefined) {
+      job.consultation = {peerId:flags['consult-peer'],maxQuestions:number(flags,'max-questions',1,2)};
+    }
     job.checks = flags.checks;
     check(flags.base==='HEAD' || /^[a-f0-9]{40}$/.test(flags.base),'Use --base HEAD or a full lowercase commit SHA.');
     job.base = flags.base;

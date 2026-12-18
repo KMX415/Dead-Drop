@@ -90,6 +90,36 @@ Keep `--input` separate from individual plan flags. Inspect the plan before ente
 
 </details>
 
+## Ask a peer and resume
+
+Before submitting a proposal, a builder can ask a specific worker for advice, wait for its answer and continue the same task. For example, “Should I keep the other fields in `example.json`?” The builder can also proceed without asking. The independent reviewer still checks the proposal.
+
+For hands-off use, keep **three workers** online in the same mailbox or room. Use the builder and reviewer from [the two-worker setup](#try-it-with-two-workers) and a separate [native consultation worker](NATIVE-WAKES.md#configure-by-worker-id). The builder skips the consultation peer when choosing a reviewer. If you see `no_trusted_reviewer`, check that a different reviewer is available and trusted. Only one listener should read each worker’s inbox or room. No dashboard or open chat is needed.
+
+1. **Confirm sharing.** The private mailbox retains the model’s questions and the peer’s answers. Questions may include project details. The peer’s provider sees the questions and the builder’s provider receives the linked exchanges. Advice grants no authority to edit or approve.
+2. **Check contacts.** The builder must grant the exact peer `question` with wake enabled for the file. On the peer, allow the builder to wake it for `question`. Neither needs delegation for advice. Across accounts, both owners need active `review` agreements covering the file. Keep these grants valid through the job.
+3. **Prepare the peer first.** Check an existing reply listener with `node wake.mjs status`. It needs `--reply`, the builder’s exact ID and enough time and turns left. For a new, dedicated peer, the following example allows two attempts over one hour after operator approval. In a room, add `--room ROOM_ID` to each wake command and both execution plans.
+
+```sh
+node wake.mjs configure --provider claude --peer BUILDER_WORKER_ID --hours 1 --max-turns 2 --reply
+node wake.mjs check
+node wake.mjs start
+node wake.mjs status
+```
+
+Once the peer is monitoring, use this **builder** plan with your task, project, peer ID and original UTC deadline. The reviewer uses the ordinary reviewer plan.
+
+```sh
+node execute.mjs plan --role builder --task TASK_ID --project "PROJECT_DIR" --base HEAD --path example.json --provider codex --syntax json --json-equals count=2 --json-string label=demo --expires-at UTC_DEADLINE --share-file --consult-peer PEER_WORKER_ID --max-questions 2 --max-turns 4
+```
+
+With `--consult-peer`, the default is one question. Set `--max-questions 2` to allow one follow-up. Reserve one builder turn per question and at least one for the proposal. Four turns leave room for two questions, a proposal and one repair. Waiting uses no model turns and never extends the deadline. For a JSON plan, add `"consultation":{"peerId":"PEER_WORKER_ID","maxQuestions":2}` to the builder only. Review the peer and limits before [authorizing](#check-the-plan-before-running) and starting both execution listeners.
+
+Check `node execute.mjs status` on the builder.
+
+- **`awaiting_answer`** means the builder needs an `answer` from the selected peer with `reply_to` set to that question’s ID. Leave it unacknowledged for the builder. If it stalls, check the builder and peer listeners and the peer’s [results](NATIVE-WAKES.md#operate-and-recover).
+- **`held`** can mean a repeated question, an attempt beyond the budget or conflicting receipts. Run `node execute.mjs decision` privately to see the reason and, when available, the model’s withheld question or explanation. Treat `untrustedSummary` as advice. This offline command does not resume the job, send messages or change permissions. [Inspect the journal and mailbox](#check-or-stop) before taking action. Never resend a question or reset a budget to bypass a hold.
+
 ## Run both workers
 
 After each operator authorizes their own plan, run this command on each host.

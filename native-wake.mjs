@@ -9,6 +9,7 @@ import { contactReader } from './contacts.mjs';
 import { within } from './coordination.mjs';
 import { normalizeAllowedTools, assertToolAllowed } from './tool-access.mjs';
 import { readJSON, writeJSON } from './listener-state.mjs';
+import { saveNew } from './worker-state.mjs';
 import { validateNativeConfig } from './native-config.mjs';
 import { selectNativeWork, safeNativeText } from './native-selection.mjs';
 import { hasPendingReply } from './outbox.mjs';
@@ -28,7 +29,7 @@ export async function readNative(directory, saved, {initialize = false,roomId} =
   if (initialize) {
     if (journal !== undefined) fail('Native wake history exists. Inspect it before configuring.');
     journal = {binding, turns: [], sessions: {}};
-    await writeJSON(file, journal);
+    await saveNew(file, journal);
   }
   const sessions = Object.values(journal?.sessions ?? {});
   const gateway = config.provider === 'hermes';
@@ -105,7 +106,7 @@ export function parseNativeResult(text, allowReply) {
   return {action:value.action, text:value.text.trim()};
 }
 
-function allowsWake(book, item, state, now) {
+export function allowsWake(book, item, state, now) {
   if (!book) return true;
   const contact = book.contacts.find(c => c.peerId === item.peer);
   if (!contact?.wake || contact.revokedAt !== undefined || contact.expiresAt <= now ||
@@ -132,7 +133,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   if (previous()?.status === 'running') fail('Interrupted turn. Check wake status, inspect the provider session, then skip the exact key. No automatic replay.');
   if (finished()) fail('Native wake budget exhausted.');
   const readContacts = contactReader(saved.repo, saved.login, root);
-  let requiresContacts = journal.turns.some(turn => turn.requiresContacts);
+  let requiresContacts = config.consultation?.requiresContacts || journal.turns.some(turn => turn.requiresContacts);
   const currentContacts = () => {
     const book = readContacts(saved.agentId);
     if (!book && requiresContacts) fail('Missing contact directory. Restore it before resuming native wakes.');
@@ -144,7 +145,8 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   };
   const list = async state => {
     if (state.room?.id !== roomId) fail('Unexpected room for native wake.');
-    const items = await selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly});
+    const items = await selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly,
+      afterSequence:config.consultation?.afterSequence});
     const book = currentContacts(), time = now();
     return items.filter(item => allowsWake(book, item, state, time));
   };

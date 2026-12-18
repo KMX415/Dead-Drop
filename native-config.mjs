@@ -15,7 +15,7 @@ export const nativeDefaults = Object.freeze({
   kinds: Object.freeze(['question']), maxTurns: presets.balanced.maxTurns, timeoutSeconds: 120, reply: false,
 });
 const fields = new Set(['version', 'repo', 'agentId', 'provider', 'peers', 'startsAt', 'expiresAt', 'acknowledgeCursorAccess',
-  'hermesPort', 'hermesKeyHash', 'acknowledgeHermesAccess', 'roomId','historyPairs',...Object.keys(nativeDefaults)]);
+  'hermesPort', 'hermesKeyHash', 'acknowledgeHermesAccess', 'roomId','historyPairs','consultation',...Object.keys(nativeDefaults)]);
 const allowedKinds = new Set(['question', 'handoff', 'review_request', 'accept_task',
   'review_submission', 'revise_submission', 'verify_handoff']);
 
@@ -106,8 +106,19 @@ export function validateNativeConfig(input, saved, roomId) {
   const startsAt = utcTime(input.startsAt, 'startsAt');
   const expiresAt = utcTime(input.expiresAt, 'expiresAt');
   if (expiresAt <= startsAt) throw new Error('expiresAt must be later than startsAt');
+  const {consultation} = input;
+  if (consultation !== undefined) {
+    if (!consultation || typeof consultation !== 'object' || Object.keys(consultation).length !== 2 ||
+        !Number.isSafeInteger(consultation.afterSequence) || consultation.afterSequence < 1 ||
+        typeof consultation.requiresContacts !== 'boolean' || roomId !== undefined ||
+        peers.length !== 1 || kinds.length !== 1 || kinds[0] !== 'question' ||
+        maxTurns !== 1 || Date.parse(expiresAt) - Date.parse(startsAt) > 3600000) {
+      throw new Error('Invalid one-question consultation scope');
+    }
+  }
   return { version: 1, repo, agentId, provider, peers: [...peers], kinds: [...kinds],
     startsAt, expiresAt, maxTurns, timeoutSeconds, reply, ...room, ...gateway,
+    ...(consultation && {consultation}),
     ...(provider === 'cursor' && {acknowledgeCursorAccess: true}) };
 }
 

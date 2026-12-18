@@ -90,7 +90,7 @@ function validHandoff(h, task, actor, state, policy, now) {
 
 // The caller owns the verified snapshot and reselects before any reply. No
 // transport calls, acknowledgements, task transitions, or provider invocations.
-export async function selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly = false}) {
+export async function selectNativeWork(mailbox, {saved, state, peers, kinds, since, afterSequence = 0, messagesOnly = false}) {
   validateWorker(saved, mailbox.store.repo, mailbox.login);
   if (state.room && state.room.status !== 'open') return [];
   const self = saved.agentId;
@@ -103,7 +103,7 @@ export async function selectNativeWork(mailbox, {saved, state, peers, kinds, sin
   const directed = [...messages.values()].filter(m => m && m.to === self && pinned.has(m.from) &&
     (!Object.hasOwn(m, 'owner') || m.owner === state.agents[m.from].owner) &&
     requests.includes(m.kind) && enabled.has(m.kind) && Array.isArray(m.acknowledgedBy) &&
-    positive(m.sequence) && text(m.body) && !answered.has(m.id) && canReply(m, messages));
+    positive(m.sequence) && m.sequence > afterSequence && text(m.body) && !answered.has(m.id) && canReply(m, messages));
 
   const advisory = [...enabled].some(kind => !requests.includes(kind));
   const scope = advisory ? {...state, messages: directed} : {agents: state.agents, messages: directed};

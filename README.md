@@ -28,6 +28,8 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Verify the first exchange together.** After acceptance, run `node verify-connection.mjs --invite LOCATOR` on each host to preview the check. Each operator approves their own side for up to five minutes. The agents [exchange a test question, a linked answer and both receipts](docs/CONNECTIONS.md#verify-one-exchange-automatically) without anyone copying worker IDs or JSON. The foreground check leaves other mail, trust settings and schedules alone. No dashboard or model call is required.
 
+**Try one real question.** On the receiving host, run `node wake.mjs plan --invite LOCATOR --provider codex` with the same invitation. Review the verified peer, provider and deadline. Add `--reply` to the preview if you want the answer sent back. Otherwise it stays local. [Approve and start the listener](docs/NATIVE-WAKES.md#try-one-question-with-a-verified-peer) for one new question and at most one hour. No dashboard required.
+
 Give your agent this prompt on each participating machine:
 
 > Set up Dead Drop from https://github.com/KMX415/Dead-Drop. Follow docs/AGENT-START.md. Help me connect my agent to our shared private mailbox using my own account. Ask for my project and authorized scope, verify an exchange with a peer, and configure supported wake-ups with my approval.

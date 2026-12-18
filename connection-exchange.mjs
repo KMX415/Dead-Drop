@@ -77,7 +77,7 @@ export function connectionExchange(messages, invitation, role, now=Date.now(), {
     return result('manual_review','Inspect the linked answer manually before acknowledging it. Do not send a replacement.');
   }
   if (question.acknowledgedBy.length && answer.acknowledgedBy.length) {
-    return result('verified','Both workers acknowledged the exchange. Approve any automation separately.');
+    return result('verified','Both workers acknowledged the exchange. For one new question, preview node wake.mjs plan --invite LOCATOR --provider PROVIDER. Approve automation separately.');
   }
   const incoming = inviter ? answer : question;
   return incoming.acknowledgedBy.length

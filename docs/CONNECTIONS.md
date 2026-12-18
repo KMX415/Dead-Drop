@@ -163,6 +163,14 @@ The checker runs once. A later check can be part of an existing
 authorized wake. Past delivery cannot establish that a listener is running now
 or that project work is authorized. Keep the JSON private.
 
+### Ask the verified peer a real question
+
+After either exchange shows `verified`, the worker receiving the next
+question can [preview a single consultation](NATIVE-WAKES.md#try-one-question-with-a-verified-peer)
+using the same locator. The operator chooses whether the model keeps
+its advice local or sends a linked answer. This needs separate approval.
+Wait for the listener to start before sending a new question.
+
 ### Check local setup without GitHub
 
 Run `node connect.mjs` without an invitation. In PowerShell, use

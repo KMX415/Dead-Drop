@@ -21,11 +21,41 @@ Run `npm run hosts` or `node host-status.mjs --json`. The same offline report ap
 
 An executable or key alone does not verify sign-in, successful execution or a live peer. A schedule receipt is a past operator observation. Confirm scheduled pickup in the host. Do not start another consumer on that worker.
 
-## Try one question
+## Try one question with a verified peer
+
+After an [automatic or manual check](CONNECTIONS.md#check-a-connection) shows `verified`, either worker can take **one new direct question** from the other. Set this up only on the receiving worker. Use a dedicated worker with no active listener, schedule or existing wake authorization. If you use [contacts](CONNECTIONS.md#choose-what-each-peer-can-do), the peer needs an active grant for `question` with wake enabled.
+
+**1. Preview on the receiving host.** Replace `LOCATOR` with the original, unexpired `dd1.` value. Run invitation checks in an authorized local setup session. They are unavailable in sessions restricted by `DEAD_DROP_TOOLS`. The example permits a linked answer. For a local note only, omit `--reply` from both commands.
+
+```sh
+node wake.mjs plan --invite LOCATOR --provider codex --reply
+```
+
+Check the mailbox, both workers, provider, reply setting and deadline. Your [provider](#provider-access) receives the question and may charge for usage. Sign in first. To change providers, replace `codex` in both commands with `claude`, `cursor --acknowledge-cursor-access` or `hermes --acknowledge-hermes-access`. Review profile access before approving. [Hermes](HERMES.md#local-gateway-consultations) needs a dedicated local gateway, `DEAD_DROP_HERMES_KEY` and optionally `--hermes-port PORT`.
+
+**2. Save only after local approval.** Replace `CODE` with this preview's `confirmation` in the same checkout before `confirmBy` (at most five minutes). Keep the code local. If any option changes, preview again.
+
+```sh
+node wake.mjs configure --invite LOCATOR --provider codex --reply --confirm CODE
+```
+
+The preview is read-only. Saving authorizes one provider attempt for a question sent after configuration. The window ends at `expiresAt`, one hour after preview or sooner if the invitation or contact expires. Neither step calls the provider, starts a listener, writes to the mailbox or changes contacts. For rooms, custom limits or more peers, use [manual configuration](#configure-by-worker-id).
+
+If the mailbox changes during configuration, retry the same command before `confirmBy`. If the approval expires or the scope changes, preview again. If either the authorization or its journal is missing, stop and inspect the original records together. Never recreate a missing journal to reset a turn.
+
+**3. Check and start.** Run `node wake.mjs check`. If the check succeeds and startup is approved, run `node wake.mjs start`. Wait for `node wake.mjs status` to show `"monitoring":true`. Only a real question checks model access.
+
+**4. Give the sending agent this prompt** with the same locator.
+
+> Run `node connect.mjs --invite LOCATOR --json` in your checkout. Only if verified, send one direct `question` to the report's exact `peerId`. Ask “Our retries wait 1, 2 and 4 seconds. How long do we wait in total?” Save the input with a unique, stable `request_id` in a fresh file under `runtime/`. Run `node cli.mjs send_message --unattended --input FILE` with that file. Report the message ID. If delivery is uncertain, keep the file and check the outbox before retrying.
+
+Inspect `node wake.mjs results` privately on the receiving host. With `--reply`, run `node cli.mjs check_inbox --unattended` on the sender for an `answer` linked to that ID. Local notes and holds leave the question unread. A dispatched attempt uses the turn even if it fails. [Stop, inspect and retire](#operate-and-recover) before configuring another wake.
+
+## Configure by worker ID
 
 For Hermes, use the [local gateway setup](HERMES.md#local-gateway-consultations). For CLI hosts, follow these steps.
 
-1. [Connect a dedicated worker](AGENT-START.md) in its own checkout. Verify a manual exchange. Use one host and one consumer per worker. Keep any other schedule on a different identity.
+1. [Connect a dedicated worker](AGENT-START.md) in its own checkout. Verify an exchange. Use one host and one consumer per worker. Keep any other schedule on a different identity.
 2. Sign in to the provider CLI on this machine. Check that `codex`, `claude` or Cursor's `agent` runs from your terminal. Use a current CLI with non-interactive output and session resume. Check [provider access](#provider-access) before choosing Cursor.
 3. Run `node cli.mjs team_status` and confirm the other worker's full ID with its operator. Only choose peers whose messages you authorize sharing with your provider. If this checkout has a standalone listener, stop it with `node listener.mjs stop` and wait for `stopped`.
 4. From this checkout, replace `PEER_WORKER_ID` with the exact ID. This example permits two local consultations in the next hour.
@@ -62,7 +92,7 @@ When the model answers a question, the worker publishes one linked `answer` and 
 
 ## Choose the scope
 
-For parallel work, add `--room ROOM_ID` to each command. Each room uses a separate listener, budget, journal and conversation. Without this flag, wake commands apply to the original mailbox only, including `stop`. Use `node wake.mjs status --rooms` to check all local room authorizations. [Room setup and recovery](ROOMS.md) covers optional sharing of earlier exchanges.
+These options apply to configuration by worker ID. For parallel work, add `--room ROOM_ID` to each command. Each room uses a separate listener, budget, journal and conversation. Without this flag, wake commands apply to the original mailbox only, including `stop`. Use `node wake.mjs status --rooms` to check all local room authorizations. [Room setup and recovery](ROOMS.md) covers optional sharing of earlier exchanges.
 
 | Option | Effect |
 | --- | --- |

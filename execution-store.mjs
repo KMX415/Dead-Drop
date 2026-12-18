@@ -6,7 +6,7 @@ import { within,relativePath } from './coordination.mjs';
 // Stage domain operations against one private copy, including any room write.
 // The task, verdict, lease receipt and claim release publish together or none
 // do. No provider or project process may run inside a CAS retry.
-export async function publish(context,change) {
+export async function publish(context,change,{returnHead=false}={}) {
   const {store,config:c,login,now,guard,policy,contacts}=context;
   for(let attempt=0;attempt<5;attempt++) {
     const {state:original,sha}=await store.read();
@@ -20,15 +20,15 @@ export async function publish(context,change) {
     const root=new Mailbox(staging,login,now,policy,undefined,contacts);
     const box=c.roomId ? roomTarget(root,'get_task',{room_id:c.roomId,agent_id:c.agentId}) : root;
     const result=await change({original,root,box});
-    if(JSON.stringify(original)===JSON.stringify(staging.state))return result;
+    if(JSON.stringify(original)===JSON.stringify(staging.state))return returnHead?undefined:result;
     const confirmAccount=async()=>{
       requireThat(await store.verify()===login,'Account changed before publication');
       await beforeWrite();
     };
     await confirmAccount();
     try {
-      await store.write(staging.state,sha,{beforeWrite:confirmAccount});
-      return result;
+      const written=await store.write(staging.state,sha,{beforeWrite:confirmAccount});
+      return returnHead?written?.head:result;
     } catch(error) {
       if(![409,422].includes(error.status)||attempt===4)throw error;
     }
@@ -45,7 +45,7 @@ export function runFor(root,c,key) {
 export function verifyLease(root,c,pending,now) {
   const run=runFor(root,c,pending.id);
   requireThat(run?.status==='running' && run.leaseUntil>now && run.evidence[0]===pending.subject &&
-    run.evidence[1]===pending.consultation &&
+    run.evidence[1]===pending.consultation && run.evidence[2]===pending.resolution &&
     !(root.workerRuns??[]).some(r=>r.agentId===c.agentId && r.status==='running' && r.id!==run.id),
     'Check interrupted or conflicting worker run before continuing');
   if(c.role==='builder') {
@@ -74,7 +74,7 @@ export async function reserve(context,pending) {
     }
     return root.beginWorkerRun({agent_id:c.agentId,host:'local execution',provider:c.provider,
       trigger:'interactive',request_id:pending.id,lease_minutes:5,
-      evidence:pending.consultation?[pending.subject,pending.consultation]:[pending.subject]});
+      evidence:[pending.subject,pending.consultation,pending.resolution].filter(value=>value!==undefined)});
   });
 }
 
@@ -82,12 +82,12 @@ export function receipt(run,pending) {
   const expected=pending.answer.action==='hold'?'blocked':pending.answer.action==='retry'?'failed':'completed';
   requireThat(run?.finishRequestId===pending.id+'-finish' &&
     run.resultEvidence?.[0]===digest(pending.answer) && run.evidence[0]===pending.subject &&
-    run.evidence[1]===pending.consultation &&
+    run.evidence[1]===pending.consultation && run.evidence[2]===pending.resolution &&
     run.status===expected,'Check the exact worker receipt before retrying');
 }
-export async function finish(root,c,pending,run,status,summary,questionHash) {
+export async function finish(root,c,pending,run,status,summary,extraEvidence) {
   const evidence=[digest(pending.answer)];
-  if(questionHash)evidence.push(questionHash);
+  if(extraEvidence)evidence.push(extraEvidence);
   const result=await root.finishWorkerRun({agent_id:c.agentId,run_id:run.id,request_id:pending.id+'-finish',
     expected_revision:1,status,summary,evidence});
   requireThat(result.status===status,'Worker lease expired before publication');

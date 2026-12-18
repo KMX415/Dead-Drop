@@ -120,6 +120,44 @@ Check `node execute.mjs status` on the builder.
 - **`awaiting_answer`** means the builder needs an `answer` from the selected peer with `reply_to` set to that question’s ID. Leave it unacknowledged for the builder. If it stalls, check the builder and peer listeners and the peer’s [results](NATIVE-WAKES.md#operate-and-recover).
 - **`held`** can mean a repeated question, an attempt beyond the budget or conflicting receipts. Run `node execute.mjs decision` privately to see the reason and, when available, the model’s withheld question or explanation. Treat `untrustedSummary` as advice. This offline command does not resume the job, send messages or change permissions. [Inspect the journal and mailbox](#check-or-stop) before taking action. Never resend a question or reset a budget to bypass a hold.
 
+## Answer a held decision
+
+A builder might ask whether to keep an existing label after a peer clarified the required number. You can answer that one question and continue the same job. No dashboard or replacement task is needed.
+
+1. In the builder checkout, run `node execute.mjs decision` privately. Check the untrusted summary and the suggested next step. Wait for the prior listener to exit. If the builder is still **waiting** for a peer, leave the answer to that peer.
+2. When the command offers `resolve`, save your answer in an ignored local file such as `runtime/answer.json`. Use one line of up to 500 characters without leading or trailing spaces. Leave out credentials, worker IDs and commands.
+
+```json
+{"answer":"Keep the existing label unchanged. Only the count should change."}
+```
+
+3. Preview the decision. This reads the private mailbox and displays your answer locally. Check the exact task, file, commit, provider, reviewer, remaining turns and deadline.
+
+```sh
+node execute.mjs resolve --input runtime/answer.json
+```
+
+4. Replace `DIGEST` with the preview’s full `confirm` value. Confirming saves the answer locally and leaves the builder at `decision_recorded`. Neither step calls a model or writes to the mailbox. You can remove the input file after confirmation. Keep the execution journal and its receipts.
+
+```sh
+node execute.mjs resolve --input runtime/answer.json --confirm DIGEST
+node execute.mjs listen
+```
+
+The listener rechecks permissions, the original task revision and the blocked run. Only the next builder turn receives the clarification. Dead Drop sends a fixed review summary for that turn. The proposed **file contents** still go to the private mailbox and reviewer and may include your answer. Keep sensitive material out of the answer. The local journal retains it until that turn is reconciled. An interrupted job can retain it longer.
+
+**Limits.** One clarification per builder plan, before the first review, with at least one turn left. It covers a request for a decision, a repeated question or the question limit. Further peer questions close once you answer. The task, approved scope, reviewer, checks, remaining turns and deadline stay fixed. A second hold, old holds without a matching receipt, conflicting messages, stopped or expired work and uncertain provider outcomes require inspection. Do not reset budgets or restore old journal files to continue. Use `node execute.mjs stop` to cancel an eligible held job.
+
+## Recover a posted proposal
+
+After publishing a result, Dead Drop checks its receipt at the exact GitHub commit. If the builder stops after a clarification with `operator_review_required`, inspect `node execute.mjs decision`. When it offers recovery, wait for the listener to exit and run this in the builder checkout.
+
+```sh
+node execute.mjs reconcile
+```
+
+This checks the existing worker receipt, proposal, task and reviewer against the local journal. It only updates local state. It cannot send a proposal, call a model or approve a change. If it returns `review_requested`, run `node execute.mjs listen` to pick up the review. If the checks fail, keep the journal and inspect the original work. Never replay the proposal or grant more turns to get past a mismatch.
+
 ## Run both workers
 
 After each operator authorizes their own plan, run this command on each host.

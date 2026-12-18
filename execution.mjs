@@ -1,4 +1,5 @@
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {mkdir} from 'node:fs/promises';
 import {acquireListener,listenerOwner,writeJSON} from './listener-state.mjs';
 import {localRecord,saveNew} from './worker-state.mjs';
@@ -10,16 +11,18 @@ import {roomTarget} from './room-tools.mjs';
 import {authorizeExecution,authorizeConsultation} from './execution-access.mjs';
 import {readConsultation} from './execution-consult.mjs';
 import {safeNativeText} from './native-selection.mjs';
-import {fileText} from './execution-model.mjs';
+import {fileText,operatorAnswer} from './execution-model.mjs';
+import {wakeDirectory} from './native-config.mjs';
+import {canReconcile,canResolve,decisionError,previewDecision,verifyDecision} from './execution-resolution.mjs';
 import {digest,inspectPlan,scoped,taskDigest,validateJob,requireThat} from './execution-plan.mjs';
-import {runCycle} from './execution-cycle.mjs';
+import {reconcileProposal,runCycle} from './execution-cycle.mjs';
 
 const terminal = new Set(['held','expired','stopped','completed']);
 // Status is displayed offline, before the normal execution guards run.
 // Treat journal fields as untrusted even when the immutable plan matches.
 const reasons = {
   waiting: ['authorized','awaiting_assignment','awaiting_acceptance','awaiting_submission','awaiting_revision',
-    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder','awaiting_answer'],
+    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder','awaiting_answer','decision_recorded'],
   progress: ['accepted','routed','repair_validation','review_requested','changes_requested'],
   completed: ['proposal_approved','review_approved','delivery_accepted'],
   held: ['provider_requested_decision','validation_budget','review_budget','invalid_submission','review_cancelled',
@@ -42,6 +45,9 @@ function validateProgress(j) {
     (j.questions===undefined || (c.consultation && Array.isArray(j.questions) &&
       j.questions.length<=c.consultation.maxQuestions && j.questions.length<=j.turns)) &&
     (j.reason!=='awaiting_answer' || j.questions?.length && !j.questions.at(-1).answer) &&
+    (j.reason!=='decision_recorded' || (j.resolution && j.decisionReceipt && !j.decisionUsed)) &&
+    (!j.pending?.resolution || j.resolution?.nonce===j.pending.resolution) &&
+    (!j.decisionReceipt || j.status==='held' || j.resolution) &&
     (j.approvedHash===undefined || typeof j.approvedHash==='string' && /^[a-f0-9]{64}$/.test(j.approvedHash)),
     'Invalid execution progress. Inspect the saved journal.');
 }
@@ -92,6 +98,10 @@ function decisionDetails(report,j) {
     report.reason==='consultation_conflict'?'Check the task revision, linked messages and receipts before taking any action.':
     'Review the task and local journal. The builder stopped. Do not reset the budget or resend the question.';
   const result={...report,next};
+  if(report.status==='held' && canResolve(j))
+    result.next='Preview an answer with node execute.mjs resolve --input FILE. The original permissions, deadline and remaining turns still apply.';
+  if(report.status==='held' && canReconcile(j))
+    result.next='Run node execute.mjs reconcile to check for an already posted proposal. This only updates the local journal.';
   if(['question_budget','repeated_question','provider_requested_decision'].includes(report.reason) &&
       safeNativeText(j.decision,500) && j.decision.isWellFormed()) {
     try { result.untrustedSummary=fileText(j.decision); } catch { /* Omit unsafe local text. */ }
@@ -109,7 +119,7 @@ export async function executionStatus(directory,at=Date.now(),{decision=false}={
       return {status:'different_scope'};
   } catch {return {status:'invalid_state'};}
   const report=view(job.journal);
-  if(!terminal.has(report.status)) {
+  if(!terminal.has(report.status) || canResolve(job.journal) || canReconcile(job.journal)) {
     if(await localRecord(job.stop))return {...report,status:'stopped',reason:'operator_stop'};
     if(at>=Date.parse(job.journal.config.expiresAt))Object.assign(report,{status:'expired',reason:'deadline'});
   }
@@ -117,7 +127,7 @@ export async function executionStatus(directory,at=Date.now(),{decision=false}={
 }
 export async function stopExecution(directory) {
   const job=await active(directory);
-  if(job && !terminal.has(job.journal.status))await writeJSON(job.stop,{stopped:true});
+  if(job && (!terminal.has(job.journal.status) || canResolve(job.journal) || canReconcile(job.journal)))await writeJSON(job.stop,{stopped:true});
   return executionStatus(directory);
 }
 
@@ -217,7 +227,7 @@ async function dispatch(ctx,initial) {
   }
 }
 
-async function advance(options,job) {
+function executionContext(options,job) {
   const {directory,env,store,now}=options;
   const {journal:j,file,stop}=job, c=j.config, login=j.login;
   const policy=async()=>validatePolicy(await localRecord(join(directory,'autonomy.json')),c.repo,login);
@@ -245,7 +255,7 @@ async function advance(options,job) {
     requireThat(Date.parse(scope.expires_at)>now(),'Local policy expired');
     return scope;
   };
-  const guard=async rootState=>{
+  const guard=async (rootState,{committed=false}={})=>{
     const currentPolicy=await local();
     const {state,task,cycle}=scoped(rootState,c,login);
     requireThat(taskDigest(task)===j.taskHash && task.revision>=j.initialRevision,'Task purpose or revision changed');
@@ -258,7 +268,8 @@ async function advance(options,job) {
     if(c.consultation) {
       authorizeConsultation({state,actorId:c.agentId,login,repo:c.repo,peerId:c.consultation.peerId,
         path:c.path,book,now:now(),task});
-      readConsultation(j,{state,task,cycle},now());
+      const conversation=readConsultation(j,{state,task,cycle},now(),{committed});
+      if(j.resolution)verifyDecision(j,rootState,{task,cycle},conversation,{committed});
     }
     if(cycle) {
       requireThat(cycle.reviewerId===reviewerId && cycle.builderId===task.assigneeId &&
@@ -272,10 +283,64 @@ async function advance(options,job) {
     }
     return {state,task,cycle,reviewerId};
   };
-  const ctx={...options,journal:j,config:c,login,guard,local,contacts,policy,persist,save,
+  return {...options,journal:j,config:c,login,guard,local,contacts,policy,persist,save,
+    spent:join(root(directory),j.id+'.decision-spent.json'),
     scope:state=>scoped(state,c,login),
     output:join(root(directory),j.id+'.approved.json')};
-  if(terminal.has(j.status))return view(j);
+}
+
+// This operation only verifies and saves private intent. It cannot run a
+// provider or start a background listener. Share the normal job and inbox
+// locks so an existing consumer cannot pick up a newly confirmed answer.
+export async function resolveExecution(answer,confirm,options) {
+  const {directory,env}=options;
+  if(env.DEAD_DROP_TOOLS!==undefined)throw decisionError();
+  try { operatorAnswer(answer); } catch { throw decisionError('DECISION_INPUT'); }
+  return exclusive(directory,async()=>{
+    const job=await active(directory);
+    if(!job || !canResolve(job.journal))throw decisionError();
+    const j=job.journal;
+    const ctx=executionContext(options,job);
+    if(await localRecord(ctx.spent))throw decisionError();
+    await checkMonitor(directory);
+    const lock=await acquireListener(wakeDirectory(directory,j.config.roomId??undefined));
+    try {
+      await ctx.local();
+      const preview=await previewDecision(ctx,answer);
+      await checkMonitor(directory);
+      await ctx.local();
+      if(confirm===undefined)return preview;
+      if(confirm!==preview.confirm)throw decisionError('DECISION_CHANGED');
+      j.resolution={answer,confirm,nonce:randomUUID()};
+      return await ctx.save('waiting','decision_recorded');
+    } finally { await lock.release(); }
+  });
+}
+
+export async function reconcileExecution(options) {
+  const {directory,env,store}=options;
+  requireThat(env.DEAD_DROP_TOOLS===undefined,'Restricted sessions cannot reconcile execution');
+  return exclusive(directory,async()=>{
+    const job=await active(directory);
+    requireThat(job && canReconcile(job.journal),'Inspect the held proposal first');
+    const ctx=executionContext(options,job);
+    await checkMonitor(directory);
+    const lock=await acquireListener(wakeDirectory(directory,ctx.config.roomId??undefined));
+    try {
+      await ctx.local();
+      requireThat(await store.verify()===ctx.login,'Account changed');
+      const {state}=await store.read();
+      await checkMonitor(directory);
+      return await reconcileProposal(ctx,state);
+    } finally { await lock.release(); }
+  });
+}
+
+async function advance(options,job) {
+  const ctx=executionContext(options,job);
+  const {journal:j,config:c,login,local,save,store,now}=ctx;
+  const {stop}=job;
+  if(terminal.has(j.status))return canResolve(j)||canReconcile(j)?executionStatus(options.directory,now()):view(j);
   if(await localRecord(stop))return save('stopped','operator_stop');
   if(now()>=Date.parse(c.expiresAt))return save('expired','deadline');
   if(j.pending?.stage==='dispatched')return save('held','unknown_provider_outcome');

@@ -24,6 +24,25 @@ function summary(result) {
   }
   return output;
 }
+
+async function resolveDecision(api,input,confirm,options) {
+  const invalid='Use --input with a private JSON file containing only {"answer":"..."} and no secrets.';
+  let record;
+  try { record=await localRecord(resolve(input)); }
+  catch { throw new ExecutionInputError(invalid); }
+  if(!record || Object.keys(record).length!==1 || !Object.hasOwn(record,'answer') ||
+      typeof record.answer!=='string' || !record.answer.trim())throw new ExecutionInputError(invalid);
+  try {
+    const result=await api.resolveExecution(record.answer,confirm,options);
+    return confirm===undefined ? result : summary(result);
+  } catch (error) {
+    if(error?.code==='DECISION_INPUT')throw new ExecutionInputError(invalid);
+    if(error?.code==='DECISION_CHANGED')throw new ExecutionInputError('The decision changed. Preview it again without --confirm.');
+    if(error?.code==='DECISION_UNAVAILABLE')throw new ExecutionInputError('This decision cannot be resumed. Check node execute.mjs decision and the original limits.');
+    throw error;
+  }
+}
+
 export async function manageExecution(argv,{directory=runtimePath,env=process.env,store,now=Date.now,invoke,sleep=delay,runner,inspect=inspectPlan}={}) {
   if(env.DEAD_DROP_TOOLS!==undefined)throw new Error('Execution configuration is unavailable in restricted tool sessions');
   const {action,input,flags,confirm}=parseExecutionArgs(argv);
@@ -43,6 +62,8 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   if(action==='stop')return summary(await api.stopExecution(directory));
   store??=new GitHubStore(repo);
   const options={directory,env,store,now,invoke};
+  if(action==='resolve')return resolveDecision(api,input,confirm,options);
+  if(action==='reconcile')return summary(await api.reconcileExecution(options));
   if(action==='plan'||action==='authorize') {
     const proposed=flags?await jobFromFlags(flags,saved):await localRecord(resolve(input));
     if(!proposed)throw new ExecutionInputError('Execution input file missing.');

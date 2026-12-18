@@ -36,7 +36,8 @@ class GitFixture {
     if(path==='/contents/mailbox.json'&&method==='PUT') {
       if(body.sha!==this.files().get('mailbox.json'))throw conflict();
       const files=new Map(this.files());files.set('mailbox.json',this.blob(Buffer.from(body.content,'base64').toString()));
-      this.head=this.commit(this.tree(files),[this.head]);return {};
+      this.head=this.commit(this.tree(files),[this.head]);
+      return {commit:{sha:this.head},content:{sha:files.get('mailbox.json')}};
     }
     if(path.startsWith('/git/commits/')&&method==='GET')return this.commits.get(path.split('/').at(-1));
     if(path==='/git/blobs'&&method==='POST')return {sha:this.blob(body.content)};

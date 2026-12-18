@@ -82,13 +82,14 @@ export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) 
 }
 
 export function canAsk(j,cycle) {
-  return !cycle && (j.questions?.length??0)<j.config.consultation.maxQuestions && j.turns+1<j.config.maxTurns;
+  return !cycle && !j.resolution && !j.decisionUsed &&
+    (j.questions?.length??0)<j.config.consultation.maxQuestions && j.turns+1<j.config.maxTurns;
 }
 
 // Called after the current turn is charged. A question always needs another
 // authorized turn for the response. No question may bypass independent review.
 export function askLimit(j,cycle,exchanges,summary) {
-  if (cycle || !j.config.consultation || exchanges.length>=j.config.consultation.maxQuestions ||
+  if (cycle || j.resolution || j.decisionUsed || !j.config.consultation || exchanges.length>=j.config.consultation.maxQuestions ||
       j.turns>=j.config.maxTurns) return 'question_budget';
   if (exchanges.some(e=>normalized(e.question)===normalized(summary))) return 'repeated_question';
 }

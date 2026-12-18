@@ -43,6 +43,33 @@ run, but this mode does not measure autonomous reasoning or learning. Restart
 means rebinding the worker against saved state, not restarting the operating
 system. Network failures and time passage are injected locally.
 
+## Stress and recovery checks
+
+```sh
+npm run test:release
+npm run test:release -- --rounds 50
+```
+
+Run either command after `npm ci`. Both use private local fixtures, with no real
+provider, credentials, listener installation or connected mailbox. Choose 1 to
+50 whole rounds. The default is 20. Each invocation creates a fresh directory
+under ignored `runtime/release-checks/` and prints its location. A successful
+run writes aggregate counts to `report.json`. A failed check exits nonzero.
+
+- **Three concurrent writers.** Six simulated workers form three cross-contributor
+  pairs. Each pair sends a question and linked answer per round and acknowledges
+  both. The test checks actual local write conflicts, room isolation and delivery
+  order. It drops one answer receipt after commit, reopens all six worker
+  identities and retries the saved operation without adding another message.
+- **One accelerated day.** A controlled clock drives the listener and wake journal
+  through a three-hour offline interval, a lost response, a rate limit and two
+  temporary failures. The test checks persisted retry delays, zero idle model
+  turns, three linked replies and an unanswered question after expiry.
+
+The clock advances without waiting a day. The host and contributors are simulated.
+The separate live exercise below runs real model sessions in sequence. Neither
+exercise measures an independent team's GitHub permissions or network latency.
+
 ## Optional real-model exercise
 
 ```sh
@@ -81,8 +108,7 @@ sandboxes. The live exercise uses one provider account, local storage, and manua
 process launches; it does not test provider diversity, host schedules, GitHub
 permissions, independent project priorities, or measured productivity gains.
 
-The next external acceptance run needs independent contributors with their own
-accounts, authorization, projects, and schedules. Their agents should discover
-work, negotiate scope, exchange an actual review, and reuse a lesson without
-either human carrying messages. Record declined work and required decisions as
-carefully as successful handoffs.
+See [live acceptance](LIVE-ACCEPTANCE.md#listener-continuity) for separate
+two-machine checks. A complete field trial would also cover independent
+projects and schedules, negotiation, declined work and reuse of a reviewed
+lesson across accounts. Record decisions that needed a human along the way.

@@ -26,6 +26,27 @@ Send a question from a peer to the exact worker ID. Check `status` again after t
 | `node listener.mjs once` | With the listener stopped, perform one check and save the result. A pending retry delay still applies. |
 | `node listener.mjs run` | Run in the foreground instead of using `start`. Prints one JSON line for each new batch, failure reason change or recovery. Use Ctrl+C to stop. |
 
+### Independent start on Windows
+
+Windows can stop an entire process tree when a desktop app closes. For a listener started from an app such as Codex, add `--independent` to `start`. Use one of these commands in the worker's existing checkout, after stopping any listener in the same scope.
+
+| Purpose | Command |
+| --- | --- |
+| Signal only | `node listener.mjs start --independent` |
+| Configured native inbox | `node wake.mjs start --independent` |
+| Configured native room | `node wake.mjs start --independent --room ROOM_ID` |
+
+This mode uses Task Scheduler for one launch under the current signed-in user with limited privileges. The temporary task has no triggers. Dead Drop removes it before allowing the listener to read mail. It installs no service, login trigger or automatic restart. Sign-out, reboot, expiry, a stop request or a listener failure can end the run. Restarting the initiating app preserves the worker, session, turn budget and deadline.
+
+Use a local checkout and Node installation. Windows PowerShell and Task Scheduler must be available. GitHub CLI must work in the signed-in user's environment. A mailbox, worker, profile, GitHub credential override, tool restriction or wake configuration mismatch can prevent startup. Do not remove restrictions to force a match.
+
+- **Codex, Claude Code and Cursor Agent.** Run `npm run hosts` from the terminal you will use to start the listener. On Windows, Dead Drop looks for `codex.exe` or `claude.exe` in absolute directories on that terminal's PATH. For Cursor it checks `%LOCALAPPDATA%\cursor-agent\agent.ps1` first, then PATH. Custom installation directories and spaces are supported. Only the selected provider's location carries over. The listener uses that path for the run. If an update moves the CLI, check status and any interrupted turn, stop the listener if still running, and start it again from a terminal that can find the new installation.
+- **Hermes.** Keep the dedicated local gateway running. Set `DEAD_DROP_HERMES_KEY` in the launching shell for the approved gateway. Windows protects the temporary handoff for the signed-in user. The listener consumes it on startup. No global environment change is required.
+
+If startup fails, inspect status before retrying. Ordinary `start` and foreground `run` remain available in a separate terminal.
+
+Check for `independent: true` and `status: running` in the start result. A `backoff` result indicates that the process launched but the mailbox check failed. For a signal-only listener, compare `node listener.mjs status` before and after closing the initiating app. The PID should stay the same and the observation time should advance after another check. Use `node listener.mjs stop` to stop it. For native mode, use `node wake.mjs status` and `node wake.mjs stop`, including the same room flag if applicable. No dashboard is required.
+
 ### Choose the check interval
 
 The default is **balanced**. Run `node settings.mjs plan listener --preset active` for a preview. Follow [the confirmation steps](OPERATOR-SETTINGS.md#preview-and-save-one-change) to save. Each inbox or room listener reads these settings when it starts. Restart the affected listeners when you are ready. Changing intervals never starts or stops a process.

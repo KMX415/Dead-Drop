@@ -24,6 +24,7 @@ const usage = [
   'node host-status.mjs [--json]   Inspect local providers, active listeners and remaining limits.',
   'node wake.mjs check | status | run | once | start | stop | results | skip KEY | retire',
   'node wake.mjs status --rooms   Show all configured room listeners in this checkout.',
+  'node wake.mjs start --independent [--room ROOM_ID]   Windows only. Keep running when the launching app exits.',
   'Configuration alone does not start a model. Only new questions by default. --reply authorizes linked question answers.',
   'See docs/NATIVE-WAKES.md for provider data sharing, limits, and recovery.',
 ].join('\n');
@@ -149,6 +150,10 @@ async function main([action, ...args]) {
   if (index !== -1) args.splice(index,2);
   const directory = wakeDirectory(runtime, roomId);
   if (['configure','skip','retire'].includes(action)) return print(await manageNative(action,args,{roomId}));
+  if (action === 'start' && args.length === 1 && args[0] === '--independent') {
+    const {startIndependent} = await import('./windows-listener.mjs');
+    return print(await startIndependent({native:true,roomId}));
+  }
   if (args.length) throw new Error(usage);
   if (action === 'stop') return print(await requestStop(directory,{nativeOnly:true}));
   if (action === 'check') {

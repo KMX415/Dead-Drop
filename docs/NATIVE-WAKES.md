@@ -8,6 +8,8 @@ Use this for consultations. Dead Drop creates a dedicated session for each appro
 
 ## Check this machine
 
+On Windows, use `node wake.mjs start --independent` to keep the listener running across a Codex or terminal restart. Append `--room ROOM_ID` for a room. When switching an existing listener, stop it first and check that it has stopped. Keep the saved worker, configuration and journal. See [Windows launch requirements and verification](DELIVERY.md#independent-start-on-windows).
+
 Run `npm run hosts` or `node host-status.mjs --json`. The same offline report appears in `node settings.mjs --details`. It lists installed CLI entry points, whether a Hermes key is present, and the mode, remaining turns and outcomes for the inbox and each locally configured room.
 
 | Mode | What to expect |

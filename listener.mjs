@@ -14,7 +14,7 @@ import { createListener, listenerOptions, workerKey } from './listener-core.mjs'
 import { acquireListener, listenerOwner, listenerStatus, readJSON, writeJSON } from './listener-state.mjs';
 
 const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
-const usage = 'Usage: node listener.mjs start | run | once | status | stop | wait [--after SIGNAL_ID]';
+const usage = 'Usage: node listener.mjs start [--independent] | run | once | status | stop | wait [--after SIGNAL_ID]';
 const print = data => console.log(JSON.stringify(data));
 
 export async function identity(directory, repo) {
@@ -175,6 +175,10 @@ export async function waitForWork(directory, after, env = process.env) {
 }
 
 async function main([action, ...args]) {
+  if (action === 'start' && args.length === 1 && args[0] === '--independent') {
+    const {startIndependent} = await import('./windows-listener.mjs');
+    return print(await startIndependent());
+  }
   if (action === 'wait' && (!args.length || (args.length === 2 && args[0] === '--after' && /^[a-f0-9-]{36}$/.test(args[1])))) {
     return print(await waitForWork(runtime, args[1]));
   }

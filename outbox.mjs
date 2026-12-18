@@ -90,13 +90,20 @@ export async function hasPendingReply(directory,agentId,messageId,roomId) {
   if (typeof agentId!=='string' || !agentId.trim() || typeof messageId!=='string' || !messageId.trim()) {
     throw new Error('Pending reply check requires exact agent and message IDs');
   }
+  return hasPendingSend(directory,agentId,'wake-reply-'+messageId,messageId,roomId);
+}
+
+export async function hasPendingSend(directory,agentId,requestId,replyTo,roomId) {
+  if (typeof agentId!=='string' || !agentId.trim() || typeof requestId!=='string' || !requestId.trim()) {
+    throw new Error('Pending send check requires exact agent and request IDs');
+  }
   let pending=false;
   for (const file of await outboxFiles(directory)) {
     const record=await readRecord(directory,file);
     if (await delivered(directory,file.slice(0,-5),record)) continue;
     const {tool,args}=record;
     if (tool==='send_message' && args.agent_id===agentId && args.room_id===roomId &&
-        (args.reply_to===messageId || args.request_id==='wake-reply-'+messageId)) pending=true;
+        (args.request_id===requestId || (replyTo!==undefined && args.reply_to===replyTo))) pending=true;
   }
   return pending;
 }

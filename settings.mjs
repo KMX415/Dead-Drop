@@ -1,5 +1,5 @@
 import { listenerOptions } from './listener-core.mjs';
-import { formatHosts, inspectHosts } from './host-status.mjs';
+import { formatExecutionAlerts, formatHosts, inspectHosts } from './host-status.mjs';
 import { nativeDefaults, validateNativeConfig } from './native-config.mjs';
 import { resolve, sep } from 'node:path';
 import { localRecord } from './worker-state.mjs';
@@ -126,6 +126,7 @@ function overview({repo, policy:p, listener:l, hosts, execution:e, contacts:c, t
     'Proposal   '+[e.role,e.status,e.reason?.replaceAll('_',' '),
       e.remainingTurns !== undefined && (e.remainingTurns+'/'+e.maxTurns+' turns left'),
       e.maxRounds && ('round '+e.round+' of '+e.maxRounds)].filter(Boolean).join(' | '),
+    ...formatExecutionAlerts(hosts.alerts),
     'Local providers   '+(hosts.providers.filter(p=>p.availability==='available').map(p=>p.provider).join(', ') || 'none detected'),
     'Local detection does not verify sign-in, a running gateway or a schedule.',
   ].filter(Boolean);

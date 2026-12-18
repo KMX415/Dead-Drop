@@ -11,7 +11,7 @@ import {roomTarget} from './room-tools.mjs';
 import {authorizeExecution,authorizeConsultation} from './execution-access.mjs';
 import {readConsultation} from './execution-consult.mjs';
 import {safeNativeText} from './native-selection.mjs';
-import {fileText,operatorAnswer} from './execution-model.mjs';
+import {builderAdvice,fileText,operatorAnswer} from './execution-model.mjs';
 import {wakeDirectory} from './native-config.mjs';
 import {canReconcile,canResolve,decisionError,previewDecision,verifyDecision} from './execution-resolution.mjs';
 import {digest,inspectPlan,scoped,taskDigest,validateJob,requireThat} from './execution-plan.mjs';
@@ -64,6 +64,37 @@ async function active(directory) {
   return {file,journal,stop:join(folder,pointer.id+'.stop')};
 }
 const binding = j=>digest([j.id,j.config,j.login,j.taskHash,j.sourceHash,j.confirm,j.initialRevision,j.initialAssignee]);
+
+// Only expose the current actionable hold. The event key changes with the
+// authorized plan and the receipt, never with a read or listener restart.
+export async function pendingExecutionAlert(directory,saved,at) {
+  const job=await active(directory);
+  if(!job)return;
+  const j=job.journal,c=j.config;
+  requireThat(c.agentId===saved.agentId && c.repo===saved.repo && j.login===saved.login,
+    'Check the current worker before inspecting alerts');
+  if(j.status!=='held' || await localRecord(job.stop))return;
+  const kind=canResolve(j)?'clarification':canReconcile(j)?'receipt':null;
+  if(!kind)return;
+  validateJob(c,saved);
+  if(at>=Date.parse(c.expiresAt))return;
+  // Suppress stale notices on local revocation. Only the execution guard
+  // can check remote agreements, live profiles and the current task.
+  const policy=validatePolicy(await localRecord(join(directory,'autonomy.json')),c.repo,j.login);
+  const path=relativePath(c.path);
+  if(at>=Date.parse(policy.expires_at) || !policy.allowed_kinds.includes('review') ||
+    !policy.allowed_paths.some(root=>within(path,root)))return;
+  const book=contactReader(c.repo,j.login,directory)(c.agentId);
+  const granted=(peer,kind,access)=>book?.contacts.some(grant=>grant.peerId===peer &&
+    grant[access] && grant.revokedAt===undefined && grant.expiresAt>at &&
+    grant.kinds.includes(kind) && grant.paths.some(root=>within(path,root)));
+  if(!granted(c.consultation.peerId,'question','wake') || !granted(j.reviewerId,'review','delegate'))return;
+  const proof=j.decisionReceipt.receiptHash;
+  requireThat(typeof proof==='string' && /^[a-f0-9]{64}$/.test(proof),'Invalid decision receipt');
+  const id=digest(['dd-alert-v1',binding(j),kind,j.decisionReceipt,j.decision,j.pending?.id,j.pending?.answerHash]);
+  return {id,kind,remainingTurns:c.maxTurns-j.turns,expiresAt:c.expiresAt,next:'node execute.mjs decision'};
+}
+
 export async function executionTarget(directory) {
   const job=await active(directory);
   if(!job)return;
@@ -98,6 +129,9 @@ function decisionDetails(report,j) {
     report.reason==='consultation_conflict'?'Check the task revision, linked messages and receipts before taking any action.':
     'Review the task and local journal. The builder stopped. Do not reset the budget or resend the question.';
   const result={...report,next};
+  if(report.status==='held' && canResolve(j) && j.decisionReceipt.advice) {
+    try {result.untrustedAdvice=builderAdvice(j.decisionReceipt.advice);} catch { /* No usable suggestion. */ }
+  }
   if(report.status==='held' && canResolve(j))
     result.next='Preview an answer with node execute.mjs resolve --input FILE. The original permissions, deadline and remaining turns still apply.';
   if(report.status==='held' && canReconcile(j))
@@ -131,6 +165,7 @@ export async function stopExecution(directory) {
   return executionStatus(directory);
 }
 
+export {exclusive as withExecutionLock};
 async function exclusive(directory,action) {
   const folder=root(directory);
   await mkdir(folder,{recursive:true,mode:0o700});
@@ -299,6 +334,7 @@ export async function resolveExecution(answer,confirm,options) {
   return exclusive(directory,async()=>{
     const job=await active(directory);
     if(!job || !canResolve(job.journal))throw decisionError();
+    await options.checkAlert?.();
     const j=job.journal;
     const ctx=executionContext(options,job);
     if(await localRecord(ctx.spent))throw decisionError();
@@ -311,6 +347,7 @@ export async function resolveExecution(answer,confirm,options) {
       await ctx.local();
       if(confirm===undefined)return preview;
       if(confirm!==preview.confirm)throw decisionError('DECISION_CHANGED');
+      await options.checkAlert?.();
       j.resolution={answer,confirm,nonce:randomUUID()};
       return await ctx.save('waiting','decision_recorded');
     } finally { await lock.release(); }
@@ -323,6 +360,7 @@ export async function reconcileExecution(options) {
   return exclusive(directory,async()=>{
     const job=await active(directory);
     requireThat(job && canReconcile(job.journal),'Inspect the held proposal first');
+    await options.checkAlert?.();
     const ctx=executionContext(options,job);
     await checkMonitor(directory);
     const lock=await acquireListener(wakeDirectory(directory,ctx.config.roomId??undefined));
@@ -331,6 +369,7 @@ export async function reconcileExecution(options) {
       requireThat(await store.verify()===ctx.login,'Account changed');
       const {state}=await store.read();
       await checkMonitor(directory);
+      await options.checkAlert?.();
       return await reconcileProposal(ctx,state);
     } finally { await lock.release(); }
   });
@@ -370,7 +409,9 @@ export async function executionStep(options) {
       options.watch.target??=target;
       if(options.watch.target!==target)return {status:'stopped',reason:'plan_changed'};
     }
-    try { return await advance(options,job); }
+    const wasActive=!terminal.has(job.journal.status);
+    let result;
+    try { result=await advance(options,job); }
     catch(error) {
       // An interrupted transport can lose its response after publication.
       // Preserve the exact on-disk intent for an explicit receipt check.
@@ -390,7 +431,16 @@ export async function executionStep(options) {
       saved.reason=expired?'deadline':saved.pending?.stage==='dispatched'?'unknown_provider_outcome':
         error?.code==='CONSULTATION_CONFLICT'?'consultation_conflict':'operator_review_required';
       await writeJSON(fresh.file,saved);
-      return view(saved);
+      result=view(saved);
     }
+    // The hold is already durable. Notification failures must never change
+    // its reason or cause the model call or mailbox action to run again.
+    if(wasActive && result.status==='held' && job.journal.config.consultation) {
+      try {
+        const {notifyExecutionHold}=await import('./execution-alerts.mjs');
+        await notifyExecutionHold(options);
+      } catch { /* The operator can still inspect the journal offline. */ }
+    }
+    return result;
   });
 }

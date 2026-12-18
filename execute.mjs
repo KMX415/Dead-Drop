@@ -43,9 +43,9 @@ async function resolveDecision(api,input,confirm,options) {
   }
 }
 
-export async function manageExecution(argv,{directory=runtimePath,env=process.env,store,now=Date.now,invoke,sleep=delay,runner,inspect=inspectPlan}={}) {
+export async function manageExecution(argv,{directory=runtimePath,env=process.env,store,now=Date.now,invoke,desktopNotify,sleep=delay,runner,inspect=inspectPlan}={}) {
   if(env.DEAD_DROP_TOOLS!==undefined)throw new Error('Execution configuration is unavailable in restricted tool sessions');
-  const {action,input,flags,confirm}=parseExecutionArgs(argv);
+  const {action,input,flags,confirm,alert}=parseExecutionArgs(argv);
   const saved=await localRecord(join(directory,'mailbox-worker.json'));
   const config=await localRecord(join(directory,'config.json'));
   const repo=env.AGENT_MAILBOX_REPO||config?.repo;
@@ -53,15 +53,25 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   validateRepo(repo);validateWorker(saved,repo,saved?.login);
   if(config&&config.repo!==repo||store&&store.repo!==repo)throw new Error('Execution mailbox configuration mismatch');
   const api=runner??await import('./execution.mjs');
+  if(action==='alerts') {
+    const {manageExecutionAlerts}=await import('./execution-alerts.mjs');
+    return manageExecutionAlerts(alert,{directory,env,now,desktopNotify});
+  }
   if(action==='decision')return api.executionStatus(directory,now(),{decision:true});
   if(action==='status') {
     const result=summary(await api.executionStatus(directory,now()));
     const {executionMonitoring}=await import('./execution-listener.mjs');
+    const {inspectExecutionAlerts}=await import('./execution-alerts.mjs');
+    const alerts=await inspectExecutionAlerts(directory,env,now());
+    if(alerts.event) {
+      const {kind,next,delivery,expiresAt}=alerts.event;
+      result.alert={kind,next,delivery,expiresAt,status:alerts.status};
+    }
     return {...result,...await executionMonitoring(directory,now())};
   }
   if(action==='stop')return summary(await api.stopExecution(directory));
   store??=new GitHubStore(repo);
-  const options={directory,env,store,now,invoke};
+  const options={directory,env,store,now,invoke,desktopNotify};
   if(action==='resolve')return resolveDecision(api,input,confirm,options);
   if(action==='reconcile')return summary(await api.reconcileExecution(options));
   if(action==='plan'||action==='authorize') {

@@ -15,6 +15,11 @@ export const executionUsage = [
   'Review the plan, then repeat the same options with authorize in place of plan and add --confirm DIGEST.',
   'node execute.mjs once | watch | status | stop',
   'node execute.mjs decision   Inspect a held consultation locally. May show private, untrusted model text.',
+  'node execute.mjs alerts   Check the current local alert and its event ID offline.',
+  'node execute.mjs alerts --open   Reopen the pending Dead Drop window on Windows.',
+  'node execute.mjs alerts --desktop on|off   Opt in or out of generic notices for this worker.',
+  'node execute.mjs alerts --ack ID   Mark this alert seen locally. No answer or restart.',
+  'node execute.mjs alerts --notify ID   Request desktop delivery for a pending alert.',
   'node execute.mjs resolve --input FILE [--confirm DIGEST]',
   '  Preview a held builder decision privately with a JSON file containing only {"answer":"..."}.',
   '  Repeat with the preview digest to save the answer locally. Run listen separately to continue.',
@@ -43,6 +48,15 @@ const options = {
 };
 
 export function parseExecutionArgs([action,...args]) {
+  if (action==='alerts') {
+    if (!args.length) return {action};
+    if(args.length===1 && args[0]==='--open')return {action,alert:{operation:'open'}};
+    const [flag,value]=args;
+    check(args.length===2 && (flag==='--desktop' ? ['on','off'].includes(value) :
+      ['--ack','--notify'].includes(flag) && /^[0-9a-f]{64}$/.test(value)),
+      'Use alerts alone or with one of --open, --desktop on|off, --ack ID or --notify ID.');
+    return {action,alert:{operation:flag.slice(2),value}};
+  }
   if (action==='start') {
     check(args.length===1&&args[0]==='--independent','Use start --independent on Windows.');
     return {action};

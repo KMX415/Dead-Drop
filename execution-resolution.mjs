@@ -1,5 +1,5 @@
 import {digest,requireThat,contentHash} from './execution-plan.mjs';
-import {decisionQuestion,operatorAnswer,promptFor} from './execution-model.mjs';
+import {builderAdvice,decisionQuestion,operatorAnswer,promptFor} from './execution-model.mjs';
 import {readSource} from './execution-files.mjs';
 import {readConsultation} from './execution-consult.mjs';
 import {runFor} from './execution-store.mjs';
@@ -13,23 +13,26 @@ export function decisionError(code='DECISION_UNAVAILABLE') {
 // A text-only hold from an older release is inspectable but cannot be resumed.
 // Bind the original remaining budget, reviewer and validation context to the
 // shared blocked run. No operator answer exists at this point.
-function holdProof(j,turn,reason,question) {
-  return digest(['dd-hold-v1',j.id,j.confirm,j.reviewerId,j.sourceHash,j.taskHash,j.initialRevision,
-    j.initialAssignee,turn,j.round,j.retry,reason,question]);
+function holdProof(j,turn,reason,question,advice) {
+  // Preserve existing receipts exactly when the builder offered no suggestion.
+  return digest([advice?'dd-hold-v2':'dd-hold-v1',j.id,j.confirm,j.reviewerId,j.sourceHash,j.taskHash,j.initialRevision,
+    j.initialAssignee,turn,j.round,j.retry,reason,question,...(advice?[advice]:[])]);
 }
 export function decisionEvidence(j,pending) {
   if(pending.answer.action!=='hold' || j.config.role!=='builder' || !j.config.consultation ||
     j.cycleId || j.round!==0 || j.resolution || j.decisionUsed || j.turns>=j.config.maxTurns)return;
   const {summary,limit}=pending.answer;
   try { decisionQuestion(summary); } catch { return; }
-  return holdProof(j,j.turns,limit??'provider_requested_decision',summary);
+  return holdProof(j,j.turns,limit??'provider_requested_decision',summary,builderAdvice(pending.answer));
 }
 
 export function rememberDecision(j,pending,run) {
   j.decision=pending.answer.summary;
   const proof=decisionEvidence(j,pending);
   if(!proof || run.resultEvidence[1]!==proof)return;
+  const advice=builderAdvice(pending.answer);
   j.decisionReceipt={key:pending.id,subject:pending.subject,consultation:pending.consultation,
+    ...(advice?{advice}:{}),
     turn:j.turns,reason:pending.answer.limit??'provider_requested_decision',receiptHash:digest(run)};
 }
 
@@ -63,7 +66,7 @@ export function verifyDecision(j,root,{task,cycle},conversation,{committed=false
   const submitted=committed && j.pending.answer.action==='propose';
   requireThat(h && held?.status==='blocked' && held.revision===2 && held.provider===c.provider &&
     held.finishRequestId===h.key+'-finish' && digest(held)===h.receiptHash &&
-    held.resultEvidence[1]===holdProof(j,h.turn,h.reason,j.decision) &&
+    held.resultEvidence[1]===holdProof(j,h.turn,h.reason,j.decision,h.advice) &&
     h.subject===held.evidence[0] && h.subject===(submitted?j.pending.subject:digest([task,cycle])) &&
     h.consultation===held.evidence[1] && h.consultation===conversation?.binding &&
     !conversation.waiting && !conversation.consume && task.status==='in_progress' && (submitted?!!cycle:!cycle) &&

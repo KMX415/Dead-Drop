@@ -7,6 +7,9 @@ Run `npm run settings` in a worker checkout. The offline summary shows what this
 | `node settings.mjs --details` | Inspect local permissions, provider detection, room listeners and workflow defaults |
 | `node settings.mjs --json` | Give an agent the full local report, including proposal turns and rounds |
 | `node settings.mjs presets` | Compare polling intervals, task limits and new wake budgets |
+| `node execute.mjs alerts` | Inspect a local builder alert and its delivery state offline |
+| `node execute.mjs alerts --open` | Reopen the current decision on Windows to preview an answer or check a receipt |
+| `node execute.mjs alerts --desktop on` | Enable [desktop alerts](EXECUTION.md#local-builder-alerts) on this worker for a decision or receipt check. Use `off` to disable them. |
 | `node settings.mjs team` | Read peer profiles, local trust and current workload from the private mailbox |
 | `node settings.mjs team --room ROOM_ID --aliases` | Show one open room you belong to, using your locally saved contact names |
 

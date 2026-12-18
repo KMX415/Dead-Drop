@@ -19,12 +19,15 @@ import {restoreProvider, sealProvider} from '../windows-provider.mjs';
 function dpapiSkip() {
   if (process.platform !== 'win32') return 'Windows DPAPI only';
   const ps = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // Allow for cold PowerShell startup under CI load. The actual listener
+  // still uses its normal deadlines and a probe timeout fails the suite.
   const probe = spawnSync(ps, ['-NoProfile', '-NonInteractive', '-Command', `
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName System.Security
     try { $null = [Security.Cryptography.ProtectedData]::Protect([byte[]](1,2),$null,'CurrentUser') }
     catch [Security.Cryptography.CryptographicException] { exit 3 }
-  `], {windowsHide:true, timeout:10000});
+  `], {windowsHide:true, timeout:45000});
+  if (probe.error) throw probe.error;
   if (probe.status === 3) return 'DPAPI unavailable in this user context';
   assert.equal(probe.status, 0, 'Could not check the Windows DPAPI prerequisite');
   return false;

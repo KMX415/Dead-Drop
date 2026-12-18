@@ -45,6 +45,7 @@ export function runFor(root,c,key) {
 export function verifyLease(root,c,pending,now) {
   const run=runFor(root,c,pending.id);
   requireThat(run?.status==='running' && run.leaseUntil>now && run.evidence[0]===pending.subject &&
+    run.evidence[1]===pending.consultation &&
     !(root.workerRuns??[]).some(r=>r.agentId===c.agentId && r.status==='running' && r.id!==run.id),
     'Check interrupted or conflicting worker run before continuing');
   if(c.role==='builder') {
@@ -72,17 +73,21 @@ export async function reserve(context,pending) {
       requireThat(result.claimed,'A file claim overlaps the proposed work');
     }
     return root.beginWorkerRun({agent_id:c.agentId,host:'local execution',provider:c.provider,
-      trigger:'interactive',request_id:pending.id,lease_minutes:5,evidence:[pending.subject]});
+      trigger:'interactive',request_id:pending.id,lease_minutes:5,
+      evidence:pending.consultation?[pending.subject,pending.consultation]:[pending.subject]});
   });
 }
 
 export function receipt(run,pending) {
+  const expected=pending.answer.action==='hold'?'blocked':pending.answer.action==='retry'?'failed':'completed';
   requireThat(run?.finishRequestId===pending.id+'-finish' &&
     run.resultEvidence?.[0]===digest(pending.answer) && run.evidence[0]===pending.subject &&
-    ['completed','failed','blocked'].includes(run.status),'Check the exact worker receipt before retrying');
+    run.evidence[1]===pending.consultation &&
+    run.status===expected,'Check the exact worker receipt before retrying');
 }
-export async function finish(root,c,pending,run,status,summary) {
+export async function finish(root,c,pending,run,status,summary,questionHash) {
   const evidence=[digest(pending.answer)];
+  if(questionHash)evidence.push(questionHash);
   const result=await root.finishWorkerRun({agent_id:c.agentId,run_id:run.id,request_id:pending.id+'-finish',
     expected_revision:1,status,summary,evidence});
   requireThat(result.status===status,'Worker lease expired before publication');

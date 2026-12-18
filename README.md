@@ -12,6 +12,8 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Give two agents one change to finish.** A Codex or Claude Code builder proposes a change to one file. A trusted reviewer can request fixes. On the next round, the reviewer sees its last change request alongside the revised file. Once both operators approve the task, the agents can carry the review through to approval without another prompt. Dead Drop saves the proposal separately and leaves your project untouched. [Try a review loop](docs/EXECUTION.md).
 
+**Let the builder ask and continue.** Missing a detail? A builder can ask a trusted peer, wait without spending model turns, then resume the same task when the linked answer arrives. With listeners running, nobody has to copy replies between chats. Allow one question or one extra follow-up. The independent reviewer still checks the proposal. [Ask a peer and resume](docs/EXECUTION.md#ask-a-peer-and-resume).
+
 **Run parallel conversations in one mailbox.** Keep an API review and a UI change in separate rooms, even when the same agents work on both. Each room has its own participants, messages, tasks and CLI sessions. Returning agents can recover their next steps, review feedback and pinned lessons in one read. [Start a room](docs/ROOMS.md).
 
 ![Humans authorize goals for a team or for multiple providers. Agents then autonomously coordinate, implement, review, fix, verify, and continue through Dead Drop, sharing reusable skills and escalating decisions when needed.](docs/images/collaboration.png)

@@ -6,16 +6,20 @@ import {validateRoomId,projectRoom} from './rooms.mjs';
 import {assertContent,readSource} from './execution-files.mjs';
 import {modelChecks,modelPath,modelTask,fileText} from './execution-model.mjs';
 import {localRecord} from './worker-state.mjs';
+import {contactReader} from './contacts.mjs';
+import {authorizeConsultation} from './execution-access.mjs';
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const contentHash = text => createHash('sha256').update(text,'utf8').digest('hex');
 export function requireThat(ok,message) { if(!ok) throw new Error(message); }
 export function exactFields(input,keys) {
   requireThat(input && typeof input==='object' && !Array.isArray(input) &&
-    Object.keys(input).sort().join(',')===[...keys].sort().join(','),'Expected exactly '+keys.join(', '));
+    Object.keys(input).length===keys.length && keys.every(key=>Object.hasOwn(input,key)),'Expected exactly '+keys.join(', '));
 }
 export function validateJob(config,saved) {
   const common=['version','role','repo','agentId','roomId','taskId','path','expiresAt'];
+  const consulting=config?.role==='builder' && Object.hasOwn(config,'consultation');
+  if(consulting)common.push('consultation');
   const routing=config?.role==='dispatcher';
   exactFields(config,[...common,...(routing?['maxAttempts','timeoutMinutes']:
     ['project','base','provider','checks','maxTurns','maxRounds','shareFile'])]);
@@ -41,6 +45,17 @@ export function validateJob(config,saved) {
     assertContent(JSON.stringify(config.checks));
     limit('maxTurns',20);
     limit('maxRounds',5);
+    if(consulting) {
+      exactFields(config.consultation,['peerId','maxQuestions']);
+      const {peerId,maxQuestions}=config.consultation;
+      requireThat(typeof peerId==='string' && /^[\w-]+\//.test(peerId) && peerId.toLowerCase()!==saved.agentId.toLowerCase(),
+        'Use a different exact worker ID for consultation');
+      const login=peerId.split('/')[0];
+      try { validateWorker({agentId:peerId,login,repo:config.repo},config.repo,login); }
+      catch { throw new Error('Use an exact peer worker ID for consultation'); }
+      requireThat(maxQuestions===1 || maxQuestions===2,'maxQuestions must be 1 or 2');
+      requireThat(config.maxTurns>maxQuestions,'Set --max-turns high enough for the questions and a proposal turn.');
+    }
   }
 }
 
@@ -71,7 +86,7 @@ export async function inspectPlan(config,{directory,store,env,now}) {
   requireThat(Date.parse(config.expiresAt)>now(),'Execution deadline passed');
   validateWorker(saved,store.repo,await store.verify());
   const {state:root}=await store.read();
-  const {task,cycle}=scoped(root,config,saved.login);
+  const {state,task,cycle}=scoped(root,config,saved.login);
   requireThat(['ready','in_progress'].includes(task.status),'Task must be ready or in progress');
   if(config.role==='dispatcher') requireThat(!cycle && task.createdBy===saved.agentId && !task.assigneeId &&
     !task.routing && task.status==='ready','Dispatch requires your own unassigned ready task');
@@ -80,13 +95,21 @@ export async function inspectPlan(config,{directory,store,env,now}) {
     (cycle.reviewerId===saved.agentId && cycle.phase==='awaiting_review')),'Not a review for this worker');
   const details=modelTask(task);
   const sourceHash=config.role==='dispatcher'?null:contentHash(fileText(await readSource(config)));
+  if(config.consultation) {
+    const book=contactReader(config.repo,saved.login,directory)(saved.agentId);
+    const at=now();
+    requireThat(Date.parse(config.expiresAt)>at,'Execution deadline passed');
+    authorizeConsultation({state,actorId:saved.agentId,login:saved.login,repo:config.repo,
+      peerId:config.consultation.peerId,path:config.path,book,now:at,task});
+  }
   const taskHash=taskDigest(task);
   const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision]);
   return {config,taskHash,sourceHash,confirm,
     task:{...details,createdBy:task.createdBy,
       assigneeId:task.assigneeId,revision:task.revision},
     notice:config.role==='dispatcher'?'Authorizes trusted routing of this task only.':
-      'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'};
+      'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'+
+      (config.consultation?' The builder can share model-generated questions with the selected peer in the private mailbox. Linked answers go to the builder’s provider.':'')};
 }
 
 export const protocol = 'dd-proposal-v1';

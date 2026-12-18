@@ -81,9 +81,29 @@ function requireWake(book, peer, event, path, now) {
   'Current local wake grant required for the exact peer, file and '+event);
 }
 
+// Question access is independent of the reviewer's delegation grant. A peer can
+// supply advice without acquiring any permission to accept or review the task.
+export function authorizeConsultation({state,actorId,login,repo,peerId,path,book,now,task}) {
+  validateRepo(repo);
+  checkDirectoryScope(state,actorId,state.room?.id);
+  requireAccess(!state.room || state.room.status === 'open','Room is closed');
+  requireAccess(Number.isSafeInteger(now) && now >= 0,'Invalid consultation clock');
+  const actor = registered(state,actorId,repo);
+  const peer = registered(state,peerId,repo);
+  requireAccess(actor.owner === login && actorId.toLowerCase() !== peerId.toLowerCase(),
+    'Consultation requires the local builder and a different worker');
+  const current = state.tasks?.filter(t => t.id === task?.id);
+  requireAccess(task?.id && current?.length === 1 && isDeepStrictEqual(current[0],task) &&
+    task.paths?.length === 1 && task.paths[0] === relativePath(path) &&
+    (!task.assigneeId || task.assigneeId === actorId),'Check the current task, builder and consultation file');
+  requireWake(book,peerId,'question',task.paths[0],now);
+  requireAccess(agreementsCover(state,actor.owner,peer.owner,directoryQuery(task,{kind:'review'}),now),
+    'Bilateral review agreements required for the consultation peer and file');
+}
+
 // Pure, snapshot-scoped gate. The caller verifies the mailbox binding and
 // review-cycle revisions and supplies fresh local policy and contacts each time.
-export function authorizeExecution({state,actorId,login,task,policy,book,now,role,path,peerId}) {
+export function authorizeExecution({state,actorId,login,task,policy,book,now,role,path,peerId,consultantId}) {
   requireAccess(['builder','reviewer'].includes(role) && Number.isSafeInteger(now) && now >= 0, 'Invalid execution role or clock');
   checkDirectoryScope(state,actorId,state.room?.id);
   requireAccess(!state.room || state.room.status === 'open', 'Room is closed');
@@ -131,9 +151,10 @@ export function authorizeExecution({state,actorId,login,task,policy,book,now,rol
   }
   if (peerId !== undefined) {
     requireAccess(typeof peerId === 'string' && !!peerId, 'Expected an exact pinned reviewer');
+    requireAccess(peerId !== consultantId, 'The consultation peer cannot review the same proposal');
     checkSelectedDelegate(state,actor,book,now,query,task,peerId);
     return {reviewerId:peerId};
   }
-  const [reviewer] = trustedCandidates(state,actor,book,now,query,task);
+  const reviewer = trustedCandidates(state,actor,book,now,query,task).find(p=>p.id!==consultantId);
   return {reviewerId:reviewer?.id ?? null};
 }

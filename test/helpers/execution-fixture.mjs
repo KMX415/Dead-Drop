@@ -3,6 +3,7 @@ import {mkdtemp,mkdir,writeFile,readFile,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {emptyState} from '../../github.mjs';
+import {decodeSnapshot,encodeSnapshot} from '../../segmented-storage.mjs';
 import {Mailbox} from '../../mailbox.mjs';
 import {call} from '../../tools.mjs';
 import {manageContacts} from '../../contacts.mjs';
@@ -15,7 +16,7 @@ export const change={action:'request_changes',summary:'Please retain the existin
 export const fixed='{"count":2,"label":"demo"}\n';
 export const source='{"count":1,"label":"demo"}\n';
 const save=(path,obj)=>writeFile(path,JSON.stringify(obj));
-export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,auto=true}={}) {
+export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,auto=true,consultant=false,v2=false}={}) {
   const folder=await realpath(await mkdtemp(join(tmpdir(),'dd-cycle-')));
   t.after(()=>rm(folder,{recursive:true,force:true}));
   const project=join(folder,'project');
@@ -30,13 +31,19 @@ export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,aut
   const repo='example/private';
   let time=Date.now();
   const now=()=>time, until=new Date(now()+3600000).toISOString();
-  const store={repo,state:emptyState(),revision:0,
+  const store={repo,state:v2?{...emptyState(),version:2}:emptyState(),revision:0,
     async read(){return {state:structuredClone(this.state),sha:this.revision};},
     async write(state,sha,{beforeWrite}={}) {
       await this.onWrite?.(state);
       await beforeWrite?.();
+      let stored;
+      if(v2) {
+        const {manifest,nodes}=encodeSnapshot(state);
+        stored=await decodeSnapshot(manifest,key=>nodes.get(key));
+      }
+      // Don't allow overlapping writes during asynchronous segment loading.
       if(sha!==this.revision)throw Object.assign(new Error('Conflict'),{status:409});
-      this.state=structuredClone(state);
+      this.state=v2?stored:structuredClone(state);
       this.revision++;
       await this.afterWrite?.(state);
     }};
@@ -69,8 +76,9 @@ export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,aut
       revoke:peer=>manageContacts(['revoke','--peer',peer.id],options)};
   };
   const a=await peer('builder','author'), b=await peer('reviewer',crossOwner?'other':'author');
+  const advisor=consultant?await peer('consultant',b.login):undefined;
   const roomId=room?(await a.box.createRoom({agent_id:a.id,title:'Docs',objective:'One file',completion:'Approval',
-    participant_ids:[b.id],request_id:'room'})).id:null;
+    participant_ids:advisor?[b.id,advisor.id]:[b.id],request_id:'room'})).id:null;
   const task=await call(a.box,'create_task',{agent_id:a.id,...(room && {room_id:roomId}),kind:'implementation',
     title:'Update an example',description:'Set count to numeric 2. Keep the label and all other values unchanged.',
     acceptance:['count is 2 and the label is unchanged'],required_capabilities:['writing'],paths:['example.json'],
@@ -85,11 +93,15 @@ export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,aut
     Object.assign(p.config,{roomId,taskId:task.id});
     if(auto)await p.authorize();
   }
+  if(advisor)for(const [p,other] of [[a,advisor],[advisor,a]]) {
+    await manageContacts(['approve','--peer',other.id,'--alias','Consultation','--kind','question',
+      '--path','example.json','--delegate','false','--wake','true','--expires-at',until],p.options);
+  }
   const snapshot=()=>room?store.state.rooms[0]:store.state;
   const record=async p=>{
     const dir=join(p.directory,'execution');
     const {id}=JSON.parse(await readFile(join(dir,'active.json'),'utf8'));
     return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));
   };
-  return {a,b,folder,git,store,project,record,snapshot,task:()=>snapshot().tasks[0],cycle:()=>snapshot().reviewCycles?.[0],tick:ms=>time+=ms};
+  return {a,b,...(advisor&&{consultant:advisor}),folder,git,store,project,record,snapshot,task:()=>snapshot().tasks[0],cycle:()=>snapshot().reviewCycles?.[0],tick:ms=>time+=ms};
 }

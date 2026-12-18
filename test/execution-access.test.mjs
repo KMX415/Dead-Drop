@@ -78,6 +78,18 @@ test('builder finds a trusted independent reviewer for each supported task, with
   }
 });
 
+test('the consultation peer cannot double as reviewer even with a separate review grant',async()=>{
+  const {builder,reviewer,external,create,run,agree,grant}=await fixture();
+  const task=await create();
+  const consultantId=reviewer;
+  assert.deepEqual(run(task,{consultantId}),{reviewerId:null});
+  assert.throws(()=>run(task,{consultantId,peerId:reviewer}),/consultation peer/);
+  grant(builder,external,['review'],{delegate:true});
+  await agree(builder);
+  await agree(external);
+  assert.deepEqual(run(task,{consultantId}),{reviewerId:external});
+});
+
 test('reject stale, ambiguous, unassigned, unsupported and expanded task scopes',async()=>{
   const {store,create,run,update} = await fixture();
   const task = await create();

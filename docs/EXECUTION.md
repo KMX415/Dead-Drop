@@ -155,7 +155,7 @@ Only an eligible consultation hold raises one of these alerts. Waiting for a pee
 
 ### Find a missed decision
 
-Ask your agent “Check my Dead Drop decisions. Tell me which builders are waiting and when they expire.” You can also run `npm run decisions` in a configured Dead Drop checkout. It checks that worker, labeled `here`, even when desktop alerts are off.
+Ask your agent “What’s blocked in Dead Drop, and does anything need my input?” You can also run `npm run decisions` in a configured Dead Drop checkout. It checks that worker, labeled `here`, even when desktop alerts are off.
 
 **Using several workers on this computer?** Choose one checkout to run the inbox from. Give each other worker a short label you recognize. For example, if you keep another Dead Drop checkout in a sibling directory named `Design Worker`, run these commands once from your chosen checkout.
 
@@ -166,13 +166,21 @@ npm run decisions
 
 Point to the **Dead Drop checkout** containing `runtime/`. Keep project code and mailbox storage separate. To forget the link, run `node decision-inbox.mjs remove design`. This only changes the local list. It leaves the other worker, its files and its access alone.
 
-The earliest deadline appears first. **Seen, still paused** means someone acknowledged the alert and the builder still needs a decision. **Could not check** means the worker may be missing, changed or unreadable. Check that checkout directly before removing and adding it again. An empty inbox only covers active clarification and receipt alerts. Run `node execute.mjs status` in the worker checkout for expired jobs, exhausted budgets and other stops.
+The report groups work by what needs attention. Deadlines appear in local time, earliest first within each group.
+
+- **Decisions** have a short ID. **Seen, still paused** means the alert was acknowledged and the builder still needs a decision.
+- **Blocked** covers jobs without an actionable alert, including a review that stopped without a verdict, a second hold after dismissal, exhausted limits or a deadline that ended execution. Check the named worker’s status. A blocker has no answer button or dismissal ID.
+- **Pending** shows the last recorded step. A peer may still owe a reply. If a turn was dispatched or a result was saved, check the listener and original receipts before retrying. A saved state cannot establish whether a listener is currently running.
+- **Stopped by operator** identifies intentional stops. **No open job** covers workers with no active plan or a completed job. **Could not check** means a worker may be missing, changed or unreadable. Check the original checkout before replacing a link.
+
+For example, a builder waiting for a verdict may show **reviewer blocked at design**. In the trusted `design` checkout, run `node execute.mjs decision` privately to inspect the reason when available. The report can connect two local checkouts only when the recorded workers, mailbox, room, task, source, checks and review round match. Later rounds also require the same review cycle. A reviewer authorized before assignment may have no recorded builder. A missing link tells you nothing about a remote peer.
 
 | What you want | What to run |
 | --- | --- |
 | Read a question and the reason for a suggestion privately | Copy the `node decision-inbox.mjs show ID` line printed under that builder. |
 | Bring back the decision window on Windows | Replace `show` with `open`. A request to an existing window can still require a click on the taskbar. |
-| Let your agent read the list | Run `node decision-inbox.mjs --json`. Deadlines are UTC in JSON and local time in the terminal. |
+| Let your agent check all linked jobs | Run `node decision-inbox.mjs brief --json`. The report contains `decisions`, `blockers`, `pending`, `stopped`, `clear` and `unavailable`. Deadlines are UTC. A pending builder’s optional `waitingOn` field names a linked blocked reviewer. |
+| Keep an existing alerts-only integration | Use `node decision-inbox.mjs list --json` or `node decision-inbox.mjs --json`. In this older format, `clear` only means no actionable alert. |
 
 Use the 16-character ID from the current list. If a hold changes, refresh the list. This ID cannot confirm an answer or acknowledge the full alert. To continue, [review and confirm the answer](#answer-a-held-decision) or [check the receipt](#recover-a-posted-proposal) in the original checkout.
 
@@ -180,7 +188,7 @@ On Windows, `open` can reopen this checkout's own window. For a linked worker it
 
 **Privacy and limits**
 
-- The list shows labels, providers, alert type, status, deadline and turns left. Keep labels non-sensitive. Only request details in a private session. The selected question and suggestion are untrusted model text.
+- The brief shows local labels, roles, status, fixed reasons and next steps, deadlines and applicable model budgets. It omits task text, paths, worker IDs and private answers. Keep labels non-sensitive. Only request details in a private session. The selected question and suggestion are untrusted model text.
 - Link up to 32 other configured local workers. Use a short name starting with a letter or digit, followed by letters, digits, underscores or hyphens. Names are case-insensitive and limited to 32 ASCII characters. Use ordinary local folders. Network paths, symlinks and Windows junctions are unsupported.
 - The list is stored in the chosen checkout's ignored `runtime/decision-sources.json`. It is bound to that checkout and worker. Each linked checkout needs its own saved mailbox configuration and worker. There is no automatic discovery, recursive linking or remote machine lookup.
 - Listing and inspection read local state. They use no model turns, make no GitHub requests and leave the hold untouched. Opening a window never answers, acknowledges or resumes a job. The original execution checks still apply before work continues.

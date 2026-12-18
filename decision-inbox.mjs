@@ -1,6 +1,7 @@
 import {dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {digest} from './execution-plan.mjs';
+import {decisionBrief,formatBrief} from './decision-brief.mjs';
 import {executionTarget} from './execution.mjs';
 import {inspectExecutionAlerts} from './execution-alerts.mjs';
 import {panelState,openDecisionWindow} from './decision-window.mjs';
@@ -9,7 +10,9 @@ import {decisionSources,verifySource,addSource,removeSource,DecisionSourceError}
 
 const home=join(dirname(fileURLToPath(import.meta.url)),'runtime');
 const usage=[
-  'node decision-inbox.mjs [list] [--json]     Find waiting builders on this machine, earliest deadline first.',
+  'node decision-inbox.mjs brief [--json]      Check decisions, blockers and pending work across local workers.',
+  'node decision-inbox.mjs list [--json]       Find actionable alerts only, earliest deadline first.',
+  'The default display uses brief. Bare --json keeps the original alert list.',
   'node decision-inbox.mjs add NAME CHECKOUT   Remember one local Dead Drop checkout here.',
   'node decision-inbox.mjs remove NAME         Forget a checkout without changing its worker.',
   'node decision-inbox.mjs show ID             Read one private question, suggestion or receipt check.',
@@ -25,9 +28,9 @@ function parse(argv) {
   const args=[...argv];
   const json=args.at(-1)==='--json';
   if(json)args.pop();
-  const [action='list',value,path]=args;
+  const [action=json?'list':'brief',value,path]=args;
   if(!args.includes('--json') && (
-    action==='list' && args.length<=1 ||
+    ['list','brief'].includes(action) && args.length<=1 ||
     action==='add' && args.length===3 && path && !path.startsWith('-') ||
     action==='remove' && args.length===2 ||
     ['show','open'].includes(action) && args.length===2 && /^[0-9a-f]{16}$/.test(value)
@@ -133,13 +136,16 @@ function line(row) {
 function format(action,result) {
   if(action==='add')return 'Added '+result.name+' to this local inbox.';
   if(action==='remove')return 'Removed '+result.name+' from this inbox. The worker is unchanged.';
-  if(action==='list') {
+  if(action==='list'||action==='brief') {
     const {decisions,clear,unavailable}=result;
+    const brief=action==='brief';
     return [
-      'Dead Drop  /  Builder decisions  /  Local time',
-      ...(decisions.length?decisions.map(row=>line(row)+'\n  node decision-inbox.mjs show '+row.id):[unavailable.length?
-        'No active alerts found in the checkouts that could be read.':'No active clarification or receipt alerts.']),
-      ...(clear.length?['No active alert  '+clear.join(', ')]:[]),
+      brief?'Dead Drop  /  Local work  /  Local time':'Dead Drop  /  Builder decisions  /  Local time',
+      ...decisions.map(row=>line(row)+'\n  node decision-inbox.mjs show '+row.id),
+      ...(!decisions.length && !result.blockers?.length ? [unavailable.length?
+        'No active alerts found in the checkouts that could be read.':'No active clarification or receipt alerts.']:[]),
+      ...(brief?formatBrief(result):[]),
+      ...(clear.length?[(brief?'No open job  ':'No active alert  ')+clear.join(', ')]:[]),
       ...(unavailable.length?['Could not check  '+unavailable.join(', '),'Check the local identity, access and checkout location.']:[]),
       ...(decisions.length?['Run show privately. On Windows, replace show with open to request the window.']:[]),
     ].join('\n');
@@ -171,6 +177,7 @@ export async function runDecisions(argv,{directory=home,env=process.env,now=Date
   try {
     if(action==='add')result={name:await addSource(value,path,options)};
     else if(action==='remove')result={name:await removeSource(value,options)};
+    else if(action==='brief')result=await decisionBrief(options,inspect);
     else {
       const {waiting,unavailable,clear}=await scan(options);
       if(action==='list')result={decisions:waiting.map(w=>w.row),unavailable,clear};

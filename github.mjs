@@ -142,10 +142,17 @@ export class GitHubStore {
     const json = JSON.stringify(state);
     if (Buffer.byteLength(json) > 750000) throw new Error('Mailbox full; archive it before adding more data');
     await beforeWrite?.();
-    await this.api(`repos/${this.repo}/contents/${STORAGE_FILE}`, 'PUT', {
+    const response = await this.api(`repos/${this.repo}/contents/${STORAGE_FILE}`, 'PUT', {
       message: 'Update development mailbox [skip ci]', branch: STORAGE_BRANCH, sha,
       content: Buffer.from(json).toString('base64'),
     });
+    // Match segmented publication. The file SHA is a blob, not the commit
+    // that a receipt reader can address through the Contents API.
+    const head = response?.commit?.sha;
+    if (typeof head !== 'string' || !/^[a-f0-9]{40}$/.test(head)) {
+      throw Object.assign(new Error('Invalid mailbox publication revision'), {uncertain:true});
+    }
+    return {head};
   }
   async migrateStorage({expected_head, apply=false, all_clients_upgraded=false}={}) {
     await this.verify();

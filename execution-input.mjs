@@ -15,6 +15,10 @@ export const executionUsage = [
   'Review the plan, then repeat the same options with authorize in place of plan and add --confirm DIGEST.',
   'node execute.mjs once | watch | status | stop',
   'node execute.mjs decision   Inspect a held consultation locally. May show private, untrusted model text.',
+  'node execute.mjs resolve --input FILE [--confirm DIGEST]',
+  '  Preview a held builder decision privately with a JSON file containing only {"answer":"..."}.',
+  '  Repeat with the preview digest to save the answer locally. Run listen separately to continue.',
+  'node execute.mjs reconcile   Check a held decision proposal against its shared receipt. Local recovery only.',
   'node execute.mjs listen   Follow just the locally authorized plan until it stops or expires.',
   'node execute.mjs start --independent   Windows only. Continue after the launching app closes.',
   'Only once, watch, listen and start run work. Proposals share file content with the provider and private mailbox.',
@@ -43,11 +47,11 @@ export function parseExecutionArgs([action,...args]) {
     check(args.length===1&&args[0]==='--independent','Use start --independent on Windows.');
     return {action};
   }
-  if (['once','watch','listen','status','decision','stop'].includes(action)) {
+  if (['once','watch','listen','status','decision','reconcile','stop'].includes(action)) {
     check(!args.length,'This command accepts no options.');
     return {action};
   }
-  check(['plan','authorize'].includes(action),'Choose plan, authorize, once, watch, listen, start, status, decision or stop.');
+  check(['plan','authorize','resolve'].includes(action),'Choose plan, authorize, once, watch, listen, start, status, decision, resolve or stop.');
   let parsed;
   try { parsed = parseArgs({args,options,tokens:true}); }
   catch { throw new ExecutionInputError('Unknown option or missing value.'); }
@@ -59,6 +63,11 @@ export function parseExecutionArgs([action,...args]) {
     seen.add(name);
   }
   const {input,confirm,...flags} = parsed.values;
+  if (action==='resolve') {
+    check(input?.trim() && !Object.keys(flags).length,'Use resolve --input FILE with an optional --confirm DIGEST.');
+    check(confirm===undefined || /^[a-f0-9]{64}$/.test(confirm),'Use the full digest from the decision preview.');
+    return {action,input,confirm};
+  }
   if (action==='authorize') check(/^[a-f0-9]{64}$/.test(confirm??''),'Supply --confirm with the full digest returned by plan.');
   else check(confirm===undefined,'Only authorize accepts --confirm.');
   if (input!==undefined) {

@@ -13,7 +13,7 @@ test('a repository made public stops reads before mailbox contents are fetched',
 test('writes preserve the branch and expected SHA; oversized writes never reach GitHub',async()=>{
   const store=new GitHubStore('example/private');
   const calls=[];
-  store.api=async(...args)=>{calls.push(args);return {};};
+  store.api=async(...args)=>{calls.push(args);return {commit:{sha:'a'.repeat(40)}};};
   await store.write(emptyState(),'expected-sha');
   assert.equal(calls[0][1],'PUT');
   assert.equal(calls[0][2].sha,'expected-sha');

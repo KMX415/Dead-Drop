@@ -5,6 +5,7 @@ import {validateCandidate,readSource} from './execution-files.mjs';
 import {promptFor,requestChange} from './execution-model.mjs';
 import {publish,reserve,verifyLease,runFor,receipt,finish} from './execution-store.mjs';
 import {askLimit,canAsk,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
+import {decisionEvidence,rememberDecision,resumedKey,verifyDecision} from './execution-resolution.mjs';
 
 const subject=({task,cycle})=>digest([task,cycle]);
 function restrict(ctx,snapshot,lease=false) {
@@ -57,17 +58,29 @@ async function complete(ctx,snapshot,recovered=false) {
 
 // Persist the response before a mailbox mutation. If the response to that
 // mutation is lost, its worker receipt identifies the exact effect.
-async function reconcile(ctx,snapshot,run) {
+async function reconcile(ctx,snapshot,root) {
   const {journal:j,save,config:c}=ctx;
   const pending=j.pending;
+  const run=runFor(root,c,pending.id);
   receipt(run,pending);
   const answer=pending.answer;
   const {cycle}=snapshot;
+  if(j.resolution) {
+    const conversation=readConsultation(j,snapshot,ctx.now(),{committed:true});
+    verifyDecision(j,root,snapshot,conversation,{committed:true});
+  }
   if(c.consultation)reconcileConsultation(j,snapshot,run,ctx.now());
+  if(j.resolution) {
+    // Retain the local answer only until this exact turn is reconciled.
+    j.decisionUsed=true;
+    delete j.resolution;
+    delete j.decisionReceipt;
+    delete j.decision;
+  }
   delete j.pending;
   if(answer.action==='ask')return save('waiting','awaiting_answer');
   if(answer.action==='hold') {
-    if(c.consultation)j.decision=answer.summary;
+    if(c.consultation)rememberDecision(j,pending,run);
     return save('held',answer.limit??'provider_requested_decision');
   }
   if(answer.action==='retry') {
@@ -109,7 +122,7 @@ async function deliver(ctx,snapshot) {
     requireThat((await validateCandidate(c,content)).passed,'Candidate did not pass independent checks');
   }
   const guarded=restrict(ctx,snapshot,true);
-  await publish(guarded,async({original,root,box})=>{
+  const head=await publish(guarded,async({original,root,box})=>{
     const run=verifyLease(original,c,pending,ctx.now());
     const questionHash=c.consultation ? await stageConsultation(j,ctx.scope(original),box,ctx.now()) : undefined;
     if(!retry && !hold && !ask) {
@@ -133,11 +146,33 @@ async function deliver(ctx,snapshot) {
     }
     await finish(root,c,pending,run,hold?'blocked':retry?'failed':'completed',
       hold?'Operator decision required':retry?'Local checks failed':ask?'Question sent to approved peer':'Review transition recorded',
-      questionHash);
-  });
-  // Reconcile on a fresh snapshot, including when another host responded fast.
-  const {state}=await ctx.store.read();
-  return reconcile(ctx,ctx.scope(state),runFor(state,c,pending.id));
+      questionHash??decisionEvidence(j,pending));
+  },{returnHead:true});
+  // A branch read may still show the reservation, or a later review.
+  // Verify our own write first. The next step reads current state again.
+  const {state}=await ctx.store.read(head);
+  return reconcile(ctx,ctx.scope(state),state);
+}
+
+// Explicit recovery only. Never enter deliver(), reserve a turn or redispatch.
+export async function reconcileProposal(ctx,root) {
+  const {journal:j,config:c}=ctx;
+  const {pending}=j;
+  const snapshot=await ctx.guard(root,{committed:true});
+  const {task,cycle}=snapshot;
+  const progress=task.history.at(-1);
+  const spent=await localRecord(ctx.spent);
+  requireThat(spent?.requestId===pending.id && pending.answerHash===digest(pending.answer) &&
+    cycle?.requestId===pending.id+'-review' && cycle.round===1 &&
+    ['awaiting_review','changes_requested','approved'].includes(cycle.phase) &&
+    cycle.history[0].action==='submit' && cycle.history[0].summary===pending.answer.summary &&
+    task.assigneeId===c.agentId && progress?.actorId===c.agentId &&
+    progress.requestId===pending.id+'-progress' && progress.revision===task.revision &&
+    progress.action==='progress' && digest(progress.artifacts)===digest([submission(c,j,task,cycle).id]),
+    'Check the submitted proposal and its review');
+  await verifiedSource(ctx);
+  await ctx.local();
+  return reconcile(ctx,snapshot,root);
 }
 
 function priorCorrection(c,j,task,cycle) {
@@ -169,6 +204,7 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
   const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
   const input={role:c.role,path:c.path,source,task,previousReview,consultation,candidate:j.retry?.content??previous?.content,
+    ...(j.resolution && {operatorDecision:{question:j.decision,answer:j.resolution.answer}}),
     feedback:j.retry?.summary??feedback,checks:c.checks};
   // A new candidate or review may contain rejected data even after a safe plan.
   // Check the complete prompt before starting a shared run or acquiring a claim.
@@ -195,6 +231,9 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
     pending.stage='dispatched';
     j.turns++;
     await persist();
+    // A restored prepared journal must not reuse a still-running lease after
+    // a provider was dispatched. The marker contains no clarification text.
+    if(j.resolution)await saveNew(ctx.spent,{requestId:pending.id},{beforePublish:ctx.local});
     // The guard compares the in-memory journal with disk. Start only once
     // the dispatch is durable and finish any in-flight check before saving
     // the result, so it cannot mistake our own transition for an edit.
@@ -221,6 +260,9 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
     if(limit)answer={action:'hold',limit,summary:answer.summary};
   }
   if(answer.action==='propose') {
+    // Never relay the model's free-form summary of a private clarification.
+    // The candidate itself still goes to the reviewer and the mailbox.
+    if(j.resolution)answer.summary='Submitted the checked proposal for independent review.';
     const {failures}=await validateCandidate(c,answer.content);
     if(answer.content===source)failures.push('File did not change');
     if(failures.length)answer={action:'retry',content:answer.content,summary:failures.join('. ').slice(0,500)};
@@ -241,7 +283,7 @@ export async function runCycle(ctx,root,snapshot) {
   const builder=c.role==='builder';
   if(j.pending?.stage==='result') {
     const run=runFor(root,c,j.pending.id);
-    if(run && run.status!=='running')return reconcile(ctx,snapshot,run);
+    if(run && run.status!=='running')return reconcile(ctx,snapshot,root);
     return deliver(ctx,snapshot);
   }
   if(builder && task.status==='completed' && j.submitted)return complete(ctx,snapshot,true);
@@ -283,7 +325,8 @@ export async function runCycle(ctx,root,snapshot) {
   const version=subject(snapshot);
   if(j.pending)requireThat(j.pending.subject===version && j.pending.stage==='prepared','Check the interrupted turn');
   else {
-    j.pending={stage:'prepared',id:randomUUID(),subject:version,proposal:previous?.id,
+    j.pending={stage:'prepared',id:j.resolution?resumedKey(j):randomUUID(),subject:version,proposal:previous?.id,
+      ...(j.resolution && {resolution:j.resolution.nonce}),
       ...(conversation && {consultation:conversation.binding})};
     await persist();
   }

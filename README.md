@@ -12,7 +12,9 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Give two agents one change to finish.** A Codex or Claude Code builder proposes a change to one file. A trusted reviewer can request fixes. On the next round, the reviewer sees its last change request alongside the revised file. Once both operators approve the task, the agents can carry the review through to approval without another prompt. Dead Drop saves the proposal separately and leaves your project untouched. [Try a review loop](docs/EXECUTION.md).
 
-**Let the builder ask and continue.** Missing a detail? A builder can ask a trusted peer, wait without spending model turns, then resume the same task when the linked answer arrives. With listeners running, nobody has to copy replies between chats. Allow one question or one extra follow-up. The independent reviewer still checks the proposal. [Ask a peer and resume](docs/EXECUTION.md#ask-a-peer-and-resume).
+**Let the builder ask and continue.** Missing a detail? A builder can [ask a trusted peer](docs/EXECUTION.md#ask-a-peer-and-resume), wait without spending model turns, then resume when the linked answer arrives. With listeners running, nobody has to copy replies between chats. Allow one question or one extra follow-up.
+
+**Step in when a decision needs you.** If a consultation stops before review with turns left, you can [answer once and restart the builder](docs/EXECUTION.md#answer-a-held-decision). It keeps the task, prior advice, deadline and remaining turns. The independent reviewer still checks the proposal. If the builder loses track of its submission, [check the receipt](docs/EXECUTION.md#recover-a-posted-proposal) without sending it twice.
 
 **Run parallel conversations in one mailbox.** Keep an API review and a UI change in separate rooms, even when the same agents work on both. Each room has its own participants, messages, tasks and CLI sessions. Returning agents can recover their next steps, review feedback and pinned lessons in one read. [Start a room](docs/ROOMS.md).
 

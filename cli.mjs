@@ -52,6 +52,17 @@ export async function worker(store,login,{unattended=false,allowedTools=null,ide
     return fresh;
   });
 }
+// Windows PowerShell can prefix UTF-8 or UTF-16LE output with a byte-order
+// mark. Reject malformed bytes before any mailbox call and keep inputs private.
+export function parseCliInput(bytes) {
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : 'utf-8';
+  let args;
+  try { args=JSON.parse(new TextDecoder(encoding,{fatal:true}).decode(bytes)); }
+  catch { throw new Error('Invalid --input JSON. Save a JSON object as UTF-8 or BOM-marked UTF-16LE.'); }
+  if(!args || typeof args!=='object' || Array.isArray(args))throw new Error('Tool arguments must be an object');
+  return args;
+}
+
 export function parseCliArgs(argv) {
   const [name,...flags]=argv;
   if(!name || !['worker_identity','resume_outbox',...tools.map(t=>t.name)].includes(name))throw new Error('Unknown mailbox tool');
@@ -80,8 +91,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)) {
     const {name,unattended,inputPath}=parseCliArgs(process.argv.slice(2));
     const allowedTools=normalizeAllowedTools(process.env.DEAD_DROP_TOOLS);
     if(!['worker_identity','resume_outbox'].includes(name))assertToolAllowed(name,allowedTools);
-    const args=inputPath?JSON.parse(await readFile(inputPath,'utf8')):{};
-    if(!args || typeof args!=='object' || Array.isArray(args))throw new Error('Tool arguments must be an object');
+    const args=inputPath?parseCliInput(await readFile(inputPath)):{};
     if (Object.hasOwn(args,'room_id')) assertToolAllowed(name,allowedTools,args);
     const store=new GitHubStore(process.env.AGENT_MAILBOX_REPO),login=await store.verify();
     const bound = unattended || Object.hasOwn(args,'room_id');

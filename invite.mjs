@@ -112,7 +112,7 @@ export async function manageInvite(argv, {
   return {worker,invitationId:invitation.id,status:invitation.status,peerId:invitation.inviterId,client,registration,
     ...(invitation.expiresAt > now() && {proposedContact:{peer_id:invitation.inviterId,alias:invitation.inviterOwner,
       kinds:invitation.kinds,paths:invitation.paths,expires_at:new Date(invitation.expiresAt).toISOString(),delegate:false,wake:false}}),
-    next:'Exchange exact worker IDs privately and verify an addressed question. Review contact grants separately. For cross-owner routing, both owners must approve matching agreements. See docs/CONNECTIONS.md.'};
+    next:'Run node connect.mjs --invite '+locator+' to check the exact pair. Verify the peer independently and get approval before sending a test. Review grants and cross-owner agreements separately. See docs/CONNECTIONS.md.'};
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

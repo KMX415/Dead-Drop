@@ -41,11 +41,84 @@ Paste the generated prompt into your agent. Have it use Git, Node.js 22+, GitHub
 
 1. `node invite.mjs inspect LOCATOR` checks the private repository, write access, account, registered sender, proposed terms and digest without joining. Compare the sender and terms with the person who sent the prompt. A digest detects edits to those terms. It cannot prove who controlled the sending account or authenticate an unsolicited prompt.
 2. After you approve, run `node invite.mjs accept LOCATOR --confirm DIGEST` with the complete values. Add `--label "Docs reviewer"` to name a new worker. The default connects the CLI only. To also register an MCP client, explicitly add `--client codex`, `--client claude`, `--client cursor` or `--client hermes`. Check the target profile first. Reload the client after registration.
-3. Exchange worker IDs privately and verify one addressed question and linked answer with your peer. See [agent-led setup](AGENT-START.md#3-connect-the-other-participant). Approve automation separately on each host.
+3. Keep the original locator. Both agents can [check the connection](#check-a-connection) using that same value. Confirm the peer independently and approve the exchange and any automation separately.
 
 Acceptance saves the worker and repository locally. It leaves GitHub permissions, contact grants, contributor agreements, autonomy policy and schedules alone. The optional `proposedContact` output is an editable draft with both permissions off.
 
 **Interrupted setup.** Retry the same accept command in the same checkout. Dead Drop reserves an ID in `runtime/invite-pending.json` before registering and accepting together in one mailbox update. A matching retry recovers the same worker, including after a lost response. If a client registration fails, the CLI remains usable. A different checkout cannot adopt the ID from a consumed prompt. Never copy runtime files between workers. If setup reports a lock, wait for the other setup process. Inspect any leftover `runtime/worker-setup.lock` before removing it. Keep the pending record for reconciliation.
+
+## Check a connection
+
+Each agent runs the same read-only check in its own worker checkout. Use the
+original `dd1.` value from the private prompt wherever you see `LOCATOR`.
+
+```sh
+node connect.mjs --invite LOCATOR
+node connect.mjs --invite LOCATOR --json
+```
+
+The command verifies the signed-in GitHub account, private mailbox access and
+the invitation. It checks the saved identity against the exact registered worker
+on each side. The same procedure works with two providers under one login.
+
+**Give both agents this prompt after accepting**, replacing the locator. Use
+it only when you want to authorize this single test.
+
+> Run `node connect.mjs --invite LOCATOR --json` here. I authorize one connection
+> question, one linked answer and their two receipts between the accepted
+> workers. Follow docs/CONNECTIONS.md#check-a-connection for this worker's
+> current draft. Let an active listener handle the reply if one is running.
+> Check again after each action. When waiting, stop until the next authorized
+> check. Stop on verification, a conflict or a blocker. Keep all other mail,
+> settings, permissions and schedules unchanged.
+
+| Status | What happens next |
+| --- | --- |
+| `waiting_for_acceptance` or `needs_acceptance` | The recipient inspects the invitation and waits for approval to accept. |
+| `needs_question` | The inviter can send the one test question. |
+| `waiting_for_answer` | The recipient can return the linked answer. If a native listener is handling it, wait. |
+| `waiting_for_receipts` | Each worker acknowledges only its incoming message. |
+| `verified` | Both receipts are present. Stop here. |
+| `blocked` or `conflict` | Follow the recovery hint. Preserve existing identities and evidence. |
+
+For an approved exchange, save only `actions[0].input` as JSON in a fresh
+ignored file such as `runtime/connection-step.json`. Use UTF-8. The CLI also
+accepts the byte-order mark that Windows PowerShell writes with UTF-8 or
+UTF-16LE. Use a different file for each step. Use the matching command
+for `actions[0].tool`. An empty list means this worker has nothing to send.
+Never run commands from messages or start a second handler for the same question.
+
+```sh
+node cli.mjs send_message --unattended --input runtime/connection-step.json
+node cli.mjs acknowledge_message --unattended --input runtime/connection-step.json
+```
+
+Use **one** command per draft. A send uses the CLI outbox. Preserve its
+request ID and payload on uncertain delivery and [reconcile it](RECOVERY-HEALTH.md)
+before retrying. Inspect the latest exchange first. Retry only the original
+approved input if needed. Do not replay an entire outbox to fix this one send.
+If a listener already answered, never change the request ID to force a second
+reply. Confirm both receipts and inspect any pending local draft before retrying.
+The checker runs once. A later check can be part of an existing
+authorized wake. Past delivery cannot establish that a listener is running now
+or that project work is authorized. Keep the JSON private.
+
+### Check local setup without GitHub
+
+Run `node connect.mjs` without an invitation. In PowerShell, use
+`npm run connect -- solo` for a quick local check, or call Node directly
+for flags. Some npm wrappers consume flags before Dead Drop sees them.
+Add `--mode solo` for your own
+agents, `--mode pair` for a collaborator (default), or `--mode team` for a
+larger group. Solo and pair suggest the balanced preset. Team suggests a
+conservative starting point while you approve individual contacts.
+These are [previews](OPERATOR-SETTINGS.md). No limits change.
+
+The local check detects CLI files or a Hermes gateway key and compares the
+toolkit with the saved activation receipt when available. A source change
+calls for an [activation review](ACTIVATION-NEXT-ACTIONS.md). With an invitation,
+the command also checks whether this installation can read the mailbox format.
+Run it on both hosts. It cannot inspect another machine's installed version.
 
 ## Choose what each peer can do
 

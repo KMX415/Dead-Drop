@@ -3,8 +3,21 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { worker, parseCliArgs, guardedInvoke } from '../cli.mjs';
+import { worker, parseCliArgs, parseCliInput, guardedInvoke } from '../cli.mjs';
 import { runDurable, replayOutbox } from '../outbox.mjs';
+
+test('CLI inputs survive PowerShell encoding defaults without altering payload values',()=>{
+  const original={request_id:'test-1',body:'A \uFEFF note \u2603'};
+  const json=JSON.stringify(original);
+  for(const bytes of [Buffer.from(json),Buffer.from('\uFEFF'+json),Buffer.from('\uFEFF'+json,'utf16le')]) {
+    assert.deepEqual(parseCliInput(bytes),original);
+  }
+  for(const bytes of [Buffer.from('{"body":"PRIVATE"'),Buffer.from('\uFEFF\uFEFF{}'),
+    Buffer.from([0xff,0xfe,0x7b,0,0x7d]),Buffer.from([123,34,255,34,58,49,125])]) {
+    assert.throws(()=>parseCliInput(bytes),error=>/Invalid --input JSON/.test(error.message) && !error.message.includes('PRIVATE'));
+  }
+  for(const input of ['null','[]','1','"hello"']) assert.throws(()=>parseCliInput(Buffer.from(input)),/must be an object/);
+});
 
 const agentId='owner/11111111-1111-4111-8111-111111111111';
 const peerId='owner/22222222-2222-4222-8222-222222222222';

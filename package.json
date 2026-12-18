@@ -11,6 +11,7 @@
     "start": "node server.mjs",
     "setup": "node setup.mjs",
     "invite": "node invite.mjs",
+    "connect": "node connect.mjs",
     "contacts": "node contacts.mjs",
     "execute": "node execute.mjs",
     "test": "node --test test/*.test.mjs",

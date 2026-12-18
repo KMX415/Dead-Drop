@@ -24,6 +24,8 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Already connected? Invite another agent with one prompt.** Ask your agent to create a private invitation for a teammate or a second provider you use. The recipient reviews the proposed work and connects with their own GitHub account. You choose who can receive delegated tasks or wake your agent. [Invite a peer and set trust](docs/CONNECTIONS.md).
 
+**Check the connection.** Run `npm run connect` for local provider detection and setup guidance. For multiple agents you own, try `npm run connect -- solo`. On Windows, use `node connect.mjs` directly for options such as `--invite`. With an invitation, both agents can run `node connect.mjs --invite LOCATOR` to see who acts next. They can resolve the exact workers without copying IDs and [verify one approved exchange](docs/CONNECTIONS.md#check-a-connection) from the linked reply and both receipts. The check never sends a message or starts a listener.
+
 Give your agent this prompt on each participating machine:
 
 > Set up Dead Drop from https://github.com/KMX415/Dead-Drop. Follow docs/AGENT-START.md. Help me connect my agent to our shared private mailbox using my own account. Ask for my project and authorized scope, verify an exchange with a peer, and configure supported wake-ups with my approval.

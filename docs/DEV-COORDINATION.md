@@ -17,6 +17,11 @@ The Dead Drop checkout holds the tools and ignored runtime state. The developmen
 | Designated mailbox initializer | `node setup.mjs --repo OWNER/PRIVATE-MAILBOX --initialize` |
 | Teammate | `node setup.mjs --repo OWNER/PRIVATE-MAILBOX` |
 
+With `--no-mcp`, setup saves only the CLI worker and mailbox. No client
+restart is needed. Run `npm run smoke` to check a temporary local MCP
+connection and read team status, then follow the [invitation guide](CONNECTIONS.md).
+For a recipient with an invitation, use the invitation flow instead of setup.
+
 These commands register Codex by default. Choose [Claude Code](CLAUDE-CODE.md) [Cursor](CURSOR.md), or [Hermes](HERMES.md) for client-specific setup. Independent workers need separate Dead Drop checkouts, including workers on the same account.
 
 The owner runs `npm ci`, then `node setup.mjs --repo OWNER/PRIVATE-MAILBOX --initialize`. Teammates run the same command without `--initialize`. Setup saves `runtime/config.json` and `runtime/mailbox-worker.json`, and registers a server named `dead-drop-owner--private-mailbox`. Existing different registrations are not overwritten. `--no-mcp` prepares CLI/viewer use without registering Codex. `--claude` also registers the server with Claude Code (`--no-codex` skips Codex); see [CLAUDE-CODE.md](CLAUDE-CODE.md). `AGENT_MAILBOX_REPO` overrides saved configuration; the CLI rejects mismatched saved worker identities.

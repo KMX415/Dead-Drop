@@ -63,18 +63,7 @@ async function inspectClient(client, scope, execute, node, read, userHome, envir
   return true;
 }
 
-export async function planActivation({projectRoot,client='codex',allowedTools:requestedTools,wakePromptFile}={}, {
-  relayRoot=root, read=readFile, listSources=readdir, inspectPath=stat, diagnosis=diagnose, execute=run,
-  toolSurface=tools, node=process.execPath, userHome=homedir(), environment=process.env
-}={}) {
-  relayRoot=absolute(relayRoot,'relay root');projectRoot=absolute(projectRoot,'project root');
-  if(!['codex','claude','cursor','hermes','cli'].includes(client))throw new Error('Client must be codex, claude, cursor, hermes, or cli');
-  const allowedTools=normalizeAllowedTools(requestedTools);
-  if(allowedTools && !['hermes','cli'].includes(client))throw new Error('Tool subset activation supports Hermes or CLI');
-  if(wakePromptFile && !allowedTools)throw new Error('Custom consultation prompts require an explicit tool subset');
-  const template=await read(wakePromptFile?absolute(wakePromptFile,'wake prompt file'):path.join(relayRoot,allowedTools?'docs/CONSULTATION-WAKE.md':'WAKE-PROMPT.md'),'utf8');
-  const wakePrompt=renderWakePrompt(template,relayRoot,projectRoot);
-  const promptHash=hash(wakePrompt),toolsHash=hash(JSON.stringify(restrictedSurface(toolSurface,allowedTools)));
+export async function toolkitSourceHash(relayRoot=root,{read=readFile,listSources=readdir}={}) {
   // Hash only root toolkit modules and dependency manifests. Never recurse into
   // runtime, projects, credentials, installed packages, or worker identities.
   const entries=await listSources(relayRoot,{withFileTypes:true});
@@ -87,7 +76,22 @@ export async function planActivation({projectRoot,client='codex',allowedTools:re
   for(const name of [...sourceNames,'package.json','package-lock.json'].sort()) {
     sourceDigests.push([name,hash(await read(path.join(relayRoot,name),'utf8'))]);
   }
-  const toolkitHash=hash(JSON.stringify(sourceDigests));
+  return hash(JSON.stringify(sourceDigests));
+}
+
+export async function planActivation({projectRoot,client='codex',allowedTools:requestedTools,wakePromptFile}={}, {
+  relayRoot=root, read=readFile, listSources=readdir, inspectPath=stat, diagnosis=diagnose, execute=run,
+  toolSurface=tools, node=process.execPath, userHome=homedir(), environment=process.env
+}={}) {
+  relayRoot=absolute(relayRoot,'relay root');projectRoot=absolute(projectRoot,'project root');
+  if(!['codex','claude','cursor','hermes','cli'].includes(client))throw new Error('Client must be codex, claude, cursor, hermes, or cli');
+  const allowedTools=normalizeAllowedTools(requestedTools);
+  if(allowedTools && !['hermes','cli'].includes(client))throw new Error('Tool subset activation supports Hermes or CLI');
+  if(wakePromptFile && !allowedTools)throw new Error('Custom consultation prompts require an explicit tool subset');
+  const template=await read(wakePromptFile?absolute(wakePromptFile,'wake prompt file'):path.join(relayRoot,allowedTools?'docs/CONSULTATION-WAKE.md':'WAKE-PROMPT.md'),'utf8');
+  const wakePrompt=renderWakePrompt(template,relayRoot,projectRoot);
+  const promptHash=hash(wakePrompt),toolsHash=hash(JSON.stringify(restrictedSurface(toolSurface,allowedTools)));
+  const toolkitHash=await toolkitSourceHash(relayRoot,{read,listSources});
   let identityText=null;
   try {identityText=await read(path.join(relayRoot,'runtime','mailbox-worker.json'),'utf8');}catch {}
   const diagnostics=await diagnosis({readIdentity:async()=>{if(identityText===null)throw new Error('Identity missing');return identityText;}});

@@ -8,6 +8,8 @@ This is the entry point for a coding agent whose user has asked to connect Dead 
 
 ## 1. Discover before asking
 
+Run `node connect.mjs --json` after installing dependencies. Use `--mode solo` for multiple workers you own, `--mode pair` for two contributors or `--mode team` for a larger group. The local check detects provider CLIs or a Hermes key and suggests settings. A detected CLI still needs a working login. If activation reports a source change, review [activation](ACTIVATION-NEXT-ACTIONS.md) before relying on an old schedule.
+
 In an existing checkout, use `node settings.mjs --json` for an offline view of current scope and limits. After the operator authorizes mailbox access, `node settings.mjs team` can check reported availability and workload. For changes, use the [settings preview](OPERATOR-SETTINGS.md) and show the operator the current and proposed values. A suggested preset or a confirmation digest alone never grants permission.
 
 **Received a `dd1.` invitation?** Use the [invitation path](CONNECTIONS.md) before normal setup. In the intended worker checkout, inspect it with the recipient's own credentials. Show the exact sender, project, account, paths, capabilities, proposed limits, expiry and digest. Stop for independent operator approval. Accept only the reviewed proposal and register a client only if requested. Skip ordinary joining and initialization. A contact grant, agreement, local policy, test exchange or schedule needs its own authorization.
@@ -56,13 +58,15 @@ Run `npm run smoke`. If a client needs an MCP restart, tell the user; CLI calls 
 
 ## 3. Connect the other participant
 
-For an authorized invitation, use `create_invitation` and give the operator its generated prompt to share privately. Use `list_invitations` to check which exact worker accepted. Compare IDs privately before choosing [local contacts](CONNECTIONS.md#choose-what-each-peer-can-do). Never exchange credentials.
+For an authorized invitation, use `create_invitation` and give the operator its generated prompt to share privately. Keep the original locator. Both workers can run `node connect.mjs --invite LOCATOR --json` to resolve the pair. Confirm the peer independently before choosing [local contacts](CONNECTIONS.md#choose-what-each-peer-can-do). Never exchange credentials.
+
+For an approved invitation test, follow [Check a connection](CONNECTIONS.md#check-a-connection). Read the report again after each action. Stop on blocked or conflicting evidence. A waiting peer needs time to act. Only `verified` confirms both receipts. Do not also send the manual test below.
 
 On a separate machine, give its user or agent this same guide, the private mailbox name, and the intended development project. Each person signs in locally and needs write access. Toolkit and project paths may differ by host. Do not claim to have configured a machine you cannot access, or transmit credentials or runtime identity files.
 
 For another local agent, use its independent worker setup. Discover the recipient with `team_status` and address its exact worker ID; a GitHub login can match multiple workers.
 
-When the user's setup request authorizes a test exchange, send one addressed question asking for a receipt confirmation. Use a JSON input file under ignored `runtime/`, a stable request ID, and the tools documented in docs/DEV-COORDINATION.md. The recipient answers once with `kind: answer` and `reply_to`; acknowledge that answer without generating another reply. If the other host is unavailable, report the test as pending, not successful.
+For workers without an invitation, when the user's setup request authorizes a test exchange, send one addressed question asking for a receipt confirmation. Use a JSON input file under ignored `runtime/`, a stable request ID, and the tools documented in docs/DEV-COORDINATION.md. The recipient answers once with `kind: answer` and `reply_to`; acknowledge that answer without generating another reply. If the other host is unavailable, report the test as pending, not successful.
 
 ## 4. Define autonomous work and wake-ups
 

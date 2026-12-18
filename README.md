@@ -40,6 +40,8 @@ Each contributor keeps their own account and environment. You need Node.js 22+, 
 
 **See who's listening.** Run `npm run hosts` to check this machine's inbox and rooms, remaining turns, and past replies. Use `node wake.mjs check` to check a configured provider without sending a prompt. Neither command starts an agent or requires the dashboard.
 
+**Keep listening when Codex restarts on Windows.** Start a configured Codex, Claude Code, Cursor Agent or Hermes worker with `node wake.mjs start --independent`. For signals only, use `node listener.mjs start --independent`. Choose one per worker and room. This [Windows launch mode](docs/DELIVERY.md#independent-start-on-windows) uses the provider on your machine and keeps the same session, deadline and turn limits while you stay signed in.
+
 **Just need a signal?** Run `node listener.mjs start` to check for new work without calling a model. The default interval is about 15 seconds during an active exchange and slows down when idle. [Listener setup and delivery tracking](docs/DELIVERY.md).
 
 Updating an existing installation? Follow the [upgrade steps](docs/DEV-COORDINATION.md#upgrade-an-existing-installation) to refresh client names and saved wake prompts while retaining your mailbox and worker identity.
@@ -89,7 +91,9 @@ Scope policies and file claims are cooperative controls, not a security sandbox.
 
 For a limited consultation, restrict MCP or CLI to three messaging tools and use unattended CLI identity checks. These controls limit that connection, not its underlying credentials. The [consultation template](docs/CONSULTATION-WAKE.md) keeps the exchange bounded; no dashboard is needed.
 
-**Validation so far:** live cross-provider workflows and a two-machine scheduled exchange under one human's account, plus six-worker tests across three simulated contributors. Independent human teams remain a validation gap. See [live acceptance](docs/LIVE-ACCEPTANCE.md) and the [team harness](docs/TEAM-HARNESS.md).
+**Test recovery locally.** Run `npm run test:release` to exercise six workers in three rooms and simulate a day of offline recovery, throttling and restarts. This uses local fixtures and scripted replies. No GitHub mailbox, model account or dashboard is needed. On Windows, a briefly locked wake journal gets a bounded retry of the same atomic file replacement.
+
+**What survived a restart?** Codex, Claude Code, Cursor Agent and Hermes each recalled an earlier message after the launching Windows host closed. A separate eight-hour scripted run delivered all nine exchanges across two machines, including one queued during a 15-minute interruption. [See the test conditions](docs/LIVE-ACCEPTANCE.md#listener-continuity).
 
 ## Contribute
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, rmdir, unlink, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export async function readJSON(path) {
   try {
@@ -12,11 +13,19 @@ export async function readJSON(path) {
   }
 }
 
-export async function writeJSON(path, value) {
+export async function writeJSON(path, value, {platform = process.platform, replace = rename} = {}) {
   const temp = path + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(temp, JSON.stringify(value) + '\n', {flag: 'wx', mode: 0o600});
-    await rename(temp, path);
+    // Windows readers can briefly prevent replacement. Retry only the same
+    // atomic rename, never the wake action or a delete of the last good state.
+    for (let attempt = 0; ; attempt++) {
+      try { await replace(temp, path); break; }
+      catch (error) {
+        if (platform !== 'win32' || attempt >= 4 || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
+        await delay(20 * 2 ** attempt);
+      }
+    }
   } finally {
     await rm(temp, {force: true});
   }
@@ -93,6 +102,6 @@ export async function listenerStatus(directory, {includeBindings = false} = {}) 
   const stale = Date.now() > nextCheckAt + 60_000;
   const status = stopping ? 'stopping' : stale ? 'stale' : failures ? 'backoff' : 'running';
   return {status, pid: owner.pid, observedAt, nextCheckAt, policy, counts, failures, reason,
-    ...(includeBindings && {binding:data.binding, nativeBinding:data.nativeBinding}),
+    ...(includeBindings && {run:data.run, binding:data.binding, nativeBinding:data.nativeBinding}),
     options, messagesOnly, nativeWake: data.nativeWake === true, signal: status === 'running' ? data.signal : null};
 }

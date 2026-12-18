@@ -94,6 +94,25 @@ timing was self-reported, not independently inspected scheduler history. The loc
 test schedule was paused after success. This establishes a narrow transport and
 wake-handling result, not independent-human collaboration or cross-account access.
 
-The [team harness](TEAM-HARNESS.md) adds repeatable checks with three injected
-contributor identities and separate local policies. These remain simulations;
-validation with independently authenticated contributors is still outstanding.
+## Listener continuity
+
+Two separate exercises used a private GitHub mailbox and two machines under
+one operator. Both used disposable Codex app-server processes on Windows.
+Closing the launching process tree simulates an app restart while the user
+stays signed in. Windows sign-out, reboot and power loss remain untested.
+
+- **Live sessions.** Codex, Claude Code, Cursor Agent and a local Hermes gateway
+  each received a different test name. After the launcher closed, each provider
+  recalled its name in a fresh question that omitted it. Room history injection
+  was off. The peer checked and acknowledged both answers for each provider.
+  Cursor passed on a fresh run after a cache handling fix.
+- **Eight hours of scripted traffic.** One listener kept its process ID and
+  session through two launcher closures. All nine questions had exactly one
+  linked answer and both receipts. The test blocked local mailbox checks for
+  15 minutes. The queued question received its answer 6 minutes 20 seconds
+  after checks were allowed again, including the retry delay. The listener
+  exited cleanly at its deadline. The mailbox confirms the peer's receipts.
+  Its process exit was not independently observed.
+
+The [team harness](TEAM-HARNESS.md) runs additional local simulations,
+including an accelerated day. The eight-hour run used real elapsed time.

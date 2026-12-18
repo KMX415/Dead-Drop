@@ -117,7 +117,7 @@ function allowsWake(book, item, state, now) {
   return !!task?.paths?.length && task.paths.every(path => contact.paths.some(root => within(path, root)));
 }
 
-export async function openNative(context, {invoke, now = Date.now} = {}) {
+export async function openNative(context, {invoke, now = Date.now, cliDirectory} = {}) {
   const {directory, root = directory, roomId, saved, mailbox, env, stopping, checkBinding} = context;
   const {config, journal, file} = await readNative(directory, saved, {roomId});
   const channelKey = (peer,kind,reply) => digest([peer, kind, reply, ...(roomId ? [roomId] : [])]);
@@ -287,7 +287,7 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
         prompt:nativePrompt(item, allowReply, exchanges), signal:abort.signal,
         timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())};
       if (invoke) await beforeDispatch();
-      const response = invoke ? await invoke(request) : await invokeProvider({...request, config, env, beforeDispatch});
+      const response = invoke ? await invoke(request) : await invokeProvider({...request, config, env, beforeDispatch, cliDirectory});
       await guard(item, state);
       if (requiresContacts) turn.requiresContacts = true;
       const reused = !session && Object.values(journal.sessions).some(s => s.id === response.sessionId);
@@ -307,7 +307,10 @@ export async function openNative(context, {invoke, now = Date.now} = {}) {
           PROVIDER_TOOL:'Check that the dedicated Hermes profile has no enabled tools.',
           PROVIDER_SESSION:'Verify the dedicated Hermes session and history.',
         }[error.code] ?? 'Check the approved local Hermes gateway, session and inbox.'
-          : 'Check the CLI installation, workspace and provider permissions.';
+          : {
+            PROVIDER_WORKSPACE:'The provider workspace changed or is no longer empty. Inspect it before resuming.',
+            PROVIDER_UNAVAILABLE:'The selected CLI is unavailable. Check its installation and PATH with npm run hosts.',
+          }[error.code] ?? 'Check the CLI installation, workspace and provider permissions.';
         const providerHint = 'No model request sent. ' + hint + ' Restart the listener when ready.';
         throw Object.assign(new Error(providerHint), {providerHint});
       }

@@ -104,6 +104,7 @@ for (const provider of ['codex', 'claude', 'cursor']) {
       assert.equal(args.includes(sessionId), !!index);
       if (index) assert.equal(args[args.indexOf(resume) + 1], sessionId);
       if (windows && provider === 'cursor') {
+        assert.equal(options.env.PSModuleAnalysisCachePath, 'NUL');
         assert.equal(command, join(bin, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
         assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-File', path]);
       } else assert.equal(command, path);

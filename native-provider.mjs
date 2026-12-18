@@ -51,8 +51,8 @@ function environment() {
   return env;
 }
 
-async function cliPaths(provider, env) {
-  const directories = executablePaths(env);
+export async function cliPaths(provider, env, cliDirectory) {
+  const directories = cliDirectory === undefined ? executablePaths(env) : [cliDirectory];
   if (provider === 'codex' || provider === 'claude') {
     return {command: await executable(provider + (windows ? '.exe' : ''), directories)};
   }
@@ -60,7 +60,7 @@ async function cliPaths(provider, env) {
   if (!windows) return {command: await executable('agent', directories)};
   if (!absolute(env.SystemRoot)) throw failure('UNAVAILABLE');
   const command = await executable('powershell.exe', [join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0')]);
-  if (absolute(env.LOCALAPPDATA)) directories.unshift(join(env.LOCALAPPDATA, 'cursor-agent'));
+  if (cliDirectory === undefined && absolute(env.LOCALAPPDATA)) directories.unshift(join(env.LOCALAPPDATA, 'cursor-agent'));
   return {command, script:await executable('agent.ps1',directories)};
 }
 
@@ -75,8 +75,8 @@ export async function providerAvailability(provider, config, env = process.env) 
   } catch { return 'unavailable'; }
 }
 
-async function launch(provider, sessionId, cwd) {
-  const {command, script} = await cliPaths(provider, process.env);
+async function launch(provider, sessionId, cwd, cliDirectory) {
+  const {command, script} = await cliPaths(provider, process.env, cliDirectory);
   const env = environment();
   const resume = sessionId ? ['--resume', sessionId] : [];
   if (provider === 'codex') {
@@ -95,6 +95,9 @@ async function launch(provider, sessionId, cwd) {
   const args = ['--mode', 'ask', '--print', '--output-format', 'stream-json', '--workspace', cwd, '--trust', ...resume];
   if (!windows) return {command, args, env};
   env.CURSOR_INVOKED_AS = 'agent';
+  // With a fresh Windows profile, PowerShell can put its delayed module
+  // cache in cwd. Keep the workspace empty for the next session turn.
+  env.PSModuleAnalysisCachePath = 'NUL';
   return { command, args: ['-NoProfile', '-File', script, ...args], env };
 }
 
@@ -163,7 +166,7 @@ function parse(provider, sessionId, code, stdout, stderr) {
 }
 
 export async function invokeProvider({ provider, cwd, prompt, sessionId, signal, timeoutMs = 90000, config, env = process.env, beforeDispatch,
-  acknowledgeCursorAccess = false, messageCount }) {
+  acknowledgeCursorAccess = false, messageCount, cliDirectory }) {
   if (!['codex', 'claude', 'cursor', 'hermes'].includes(provider) ||
       (provider !== 'hermes' && (typeof cwd !== 'string' || !absolute(cwd))) ||
       (sessionId != null && !validId(sessionId)) || (signal != null && !(signal instanceof AbortSignal)) ||
@@ -174,7 +177,7 @@ export async function invokeProvider({ provider, cwd, prompt, sessionId, signal,
   if (signal?.aborted) throw failure('ABORTED');
   if (provider === 'hermes') return invokeGateway({config,env,sessionId,messageCount,prompt,timeoutMs,signal,beforeDispatch});
   if (provider === 'cursor' && acknowledgeCursorAccess !== true) throw failure('CURSOR_ACCESS');
-  const { command, args, env: childEnv } = await launch(provider, sessionId, cwd);
+  const { command, args, env: childEnv } = await launch(provider, sessionId, cwd, cliDirectory);
   await checkWorkspace(cwd, provider);
   if (signal?.aborted) throw failure('ABORTED');
   await beforeDispatch?.();

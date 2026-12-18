@@ -15,6 +15,7 @@
     "execute": "node execute.mjs",
     "test": "node --test test/*.test.mjs",
     "test:team": "node team-harness.mjs",
+    "test:release": "node release-check.mjs",
     "test:team:live": "node team-harness.mjs --live",
     "smoke": "node smoke.mjs",
     "listener": "node listener.mjs",

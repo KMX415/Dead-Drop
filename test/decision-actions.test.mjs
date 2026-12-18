@@ -174,6 +174,7 @@ test('receipt recovery requires a separate event and resumes only after verifyin
   rejected(await send('recover'));
   const details=await send('details');
   assert.doesNotMatch(JSON.stringify(details),/Indigo|Orchid/);
+  rejected(await send('dismiss'));
   rejected(await send(preview(answer)));
   rejected(await send('confirm'));
   assert.equal((await alerts()).status,'pending');
@@ -184,6 +185,54 @@ test('receipt recovery requires a separate event and resumes only after verifyin
   assert.equal((await record(a)).reason,'review_requested');
   assert.equal(a.requests.length,turns);
   assert.equal(store.revision,revision);
+});
+
+test('explicit dismissal drops the draft and resumes only the viewed builder once with no answer',async t=>{
+  const {a,b,event,panel,calls,record,store,alerts}=await setup(t);
+  const original=await record(a),revision=store.revision;
+  const send=panel(),late=panel();
+  rejected(await send('dismiss'));
+  await send('details');
+  await late('details');
+  assert.equal((await send(preview(answer))).ok,true);
+  rejected(await send('dismiss '+answer));
+  assert.equal((await send(preview(answer))).ok,true);
+  assert.equal((await send('dismiss')).ok,true);
+  rejected(await send('dismiss'));
+  rejected(await late('dismiss'));
+  rejected(await send('confirm'));
+  await checkResume(a,calls);
+  const ready=await record(a);
+  assert.equal(ready.resolution.kind,'dismiss');
+  assert.equal(Object.hasOwn(ready.resolution,'answer'),false);
+  assert.deepEqual(ready.config,original.config);
+  assert.equal(store.revision,revision);
+  assert.equal((await alerts()).event,undefined);
+  assert.equal((await record(b)).turns,0);
+  a.answers.push(proposal(fixed));
+  assert.equal((await a.step()).reason,'review_requested');
+  assert.deepEqual(a.requests.at(-1).operatorDecision,{question,dismissed:true});
+  assert.equal(a.requests.at(-1).consultation.canAsk,false);
+  assert.doesNotMatch(JSON.stringify(a.requests),/Orchid/);
+  const consumed=await record(a);
+  assert.equal(consumed.decisionDismissed,true);
+  assert.equal(consumed.decisionUsed,true);
+  assert.equal(consumed.resolution,undefined);
+  assert.equal(consumed.turns,2);
+  assert.ok(!JSON.stringify(store.state).includes(event.id));
+  assert.doesNotMatch(JSON.stringify(store.state),/Orchid|Indigo|dismissed/);
+});
+
+test('dismissal checks current access before saving and cannot use an expired hold',async t=>{
+  const {a,b,panel,calls,record,tick}=await setup(t);
+  const send=panel();
+  await send('details');
+  await a.revoke(b);
+  rejected(await send('dismiss'));
+  tick(86400000);
+  rejected(await send('dismiss'));
+  assert.equal(calls.length,0);
+  assert.equal((await record(a)).resolution,undefined);
 });
 
 test('a quick preview waits for the old alert delivery lock and runs only once',async t=>{

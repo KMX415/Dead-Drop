@@ -124,8 +124,10 @@ function view(j) {
 // Only an explicit local inspection can display a model's decision request.
 // Keep the ordinary status, listener logs and mailbox receipts free of this text.
 function decisionDetails(report,j) {
-  if(!j.config.consultation || !['held','expired'].includes(report.status))return report;
-  const next=report.status==='expired'?'Review the deadline and any unanswered question. No further turns are authorized.':
+  const reviewerHold=j.config.role==='reviewer' && report.status==='held' && report.reason==='provider_requested_decision';
+  if(!reviewerHold && (!j.config.consultation || !['held','expired'].includes(report.status)))return report;
+  const next=reviewerHold?'The reviewer stopped without a verdict. Inspect the proposal and its acceptance criteria. You cannot resume this review with a builder answer.':
+    report.status==='expired'?'Review the deadline and any unanswered question. No further turns are authorized.':
     report.reason==='consultation_conflict'?'Check the task revision, linked messages and receipts before taking any action.':
     'Review the task and local journal. The builder stopped. Do not reset the budget or resend the question.';
   const result={...report,next};
@@ -133,7 +135,7 @@ function decisionDetails(report,j) {
     try {result.untrustedAdvice=builderAdvice(j.decisionReceipt.advice);} catch { /* No usable suggestion. */ }
   }
   if(report.status==='held' && canResolve(j))
-    result.next='Preview an answer with node execute.mjs resolve --input FILE. The original permissions, deadline and remaining turns still apply.';
+    result.next='Preview an answer with node execute.mjs resolve --input FILE or let the builder decide with node execute.mjs dismiss. The original permissions, deadline and remaining turns still apply.';
   if(report.status==='held' && canReconcile(j))
     result.next='Run node execute.mjs reconcile to check for an already posted proposal. This only updates the local journal.';
   if(['question_budget','repeated_question','provider_requested_decision'].includes(report.reason) &&
@@ -328,9 +330,17 @@ function executionContext(options,job) {
 // provider or start a background listener. Share the normal job and inbox
 // locks so an existing consumer cannot pick up a newly confirmed answer.
 export async function resolveExecution(answer,confirm,options) {
+  try { operatorAnswer(answer); } catch { throw decisionError('DECISION_INPUT'); }
+  return saveIntent({answer},confirm,options);
+}
+
+export async function dismissExecution(confirm,options) {
+  return saveIntent({kind:'dismiss'},confirm,options);
+}
+
+async function saveIntent(intent,confirm,options) {
   const {directory,env}=options;
   if(env.DEAD_DROP_TOOLS!==undefined)throw decisionError();
-  try { operatorAnswer(answer); } catch { throw decisionError('DECISION_INPUT'); }
   return exclusive(directory,async()=>{
     const job=await active(directory);
     if(!job || !canResolve(job.journal))throw decisionError();
@@ -342,13 +352,13 @@ export async function resolveExecution(answer,confirm,options) {
     const lock=await acquireListener(wakeDirectory(directory,j.config.roomId??undefined));
     try {
       await ctx.local();
-      const preview=await previewDecision(ctx,answer);
+      const preview=await previewDecision(ctx,intent);
       await checkMonitor(directory);
       await ctx.local();
       if(confirm===undefined)return preview;
       if(confirm!==preview.confirm)throw decisionError('DECISION_CHANGED');
       await options.checkAlert?.();
-      j.resolution={answer,confirm,nonce:randomUUID()};
+      j.resolution={...intent,confirm,nonce:randomUUID()};
       return await ctx.save('waiting','decision_recorded');
     } finally { await lock.release(); }
   });

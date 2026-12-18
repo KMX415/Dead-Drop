@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {listenerOwner} from './listener-state.mjs';
 import {inspectExecutionAlerts} from './execution-alerts.mjs';
-import {executionStatus,executionTarget,resolveExecution,reconcileExecution} from './execution.mjs';
+import {executionStatus,executionTarget,resolveExecution,dismissExecution,reconcileExecution} from './execution.mjs';
 import {listenExecution} from './execution-listener.mjs';
 import {GitHubStore} from './github.mjs';
 import {localCliEnvironment} from './native-provider.mjs';
@@ -73,7 +73,7 @@ export async function panelState({directory:dir,env=process.env,now=Date.now},ke
     checkout:dirname(dir),expiresAt:event.expiresAt};
 }
 
-// Only a user-confirmed preview or a verified receipt can resume the same
+// Only a confirmed answer, explicit dismissal or verified receipt can resume the same
 // listener. The display never supplies a digest, checkout, program or task ID.
 export function decisionActions(options,key,mode,resume=listenExecution){
   const state=details=>panelState(options,key,mode,details);
@@ -114,7 +114,14 @@ export function decisionActions(options,key,mode,resume=listenExecution){
         if(!await state(false)){preview=undefined;return null;}
         return {ok:true,answer:preview.answer};
       }
-      if(event.kind==='clarification' && line==='confirm' && preview){
+      if(event.kind==='clarification' && line==='dismiss'){
+        // This explicit button ignores all drafts, including any prior preview.
+        // Recheck this exact event both before and under the execution lock.
+        preview=undefined;
+        const intent=await dismissExecution(undefined,context);
+        const result=await dismissExecution(intent.confirm,context);
+        if(result.reason!=='decision_recorded')return null;
+      }else if(event.kind==='clarification' && line==='confirm' && preview){
         const {answer,confirm}=preview;
         preview=undefined;
         const result=await resolveExecution(answer,confirm,context);
@@ -129,7 +136,7 @@ export function decisionActions(options,key,mode,resume=listenExecution){
       spent=true;
       return await new Promise(resolve=>{
         const failed=()=>resolve({ok:false,saved:true,
-          error:'Ask your agent to check Dead Drop status and restart the original listener if needed. Do not submit the answer again.'});
+          error:'Ask your agent to check Dead Drop status and restart the original listener if needed. Do not submit the decision again.'});
         Promise.resolve().then(()=>resume({...context,expectedBinding:target.binding,
           onReady:()=>resolve({ok:true})})).then(failed,failed);
       });

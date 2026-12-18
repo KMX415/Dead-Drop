@@ -73,6 +73,16 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   store??=new GitHubStore(repo);
   const options={directory,env,store,now,invoke,desktopNotify};
   if(action==='resolve')return resolveDecision(api,input,confirm,options);
+  if(action==='dismiss') {
+    try {
+      const result=await api.dismissExecution(confirm,options);
+      return confirm===undefined?result:summary(result);
+    }catch(error){
+      if(error?.code==='DECISION_CHANGED')throw new ExecutionInputError('The decision changed. Preview dismiss again without --confirm.');
+      if(error?.code==='DECISION_UNAVAILABLE')throw new ExecutionInputError('This decision cannot be dismissed. Check node execute.mjs decision and the original limits.');
+      throw error;
+    }
+  }
   if(action==='reconcile')return summary(await api.reconcileExecution(options));
   if(action==='plan'||action==='authorize') {
     const proposed=flags?await jobFromFlags(flags,saved):await localRecord(resolve(input));

@@ -76,7 +76,7 @@ function Set-Suggestion($data) {
   $shift = $top - $entryLabel.Top
   if ($shift) {
     $form.SuspendLayout()
-    foreach ($control in $entryLabel,$entry,$note,$more,$later,$preview,$edit,$confirm,$extra) {
+    foreach ($control in $entryLabel,$entry,$note,$more,$dismiss,$later,$preview,$edit,$confirm,$extra) {
       $control.Top += $shift
     }
     $form.ResumeLayout($true)
@@ -95,6 +95,7 @@ function Set-Phase($phase) {
   $entry.ReadOnly = $review
   $entryLabel.Text = if ($review) { 'Your answer to share' } else { 'Your answer' }
   $preview.Visible = $phase -eq 'answer'
+  $dismiss.Visible = $phase -eq 'answer'
   $edit.Visible = $review
   $confirm.Visible = $review
   $recover.Visible = $phase -eq 'receipt'
@@ -106,7 +107,7 @@ function Set-Phase($phase) {
   } elseif ($receipt) {
     'This checks the existing submission and resumes the builder only if the receipt matches. It does not resend the proposal.'
   } elseif ($hidden) { 'Loading the current decision...' }
-  else { 'Use one line, up to 500 characters. Leave out secrets. You can review your answer before the builder resumes.' }
+  else { 'Dismiss lets the builder decide within its remaining turns. Later keeps it paused. To answer, use one line without secrets.' }
 }
 function Hide-Decision {
   if ($state.phase -eq 'saved') { return }
@@ -124,6 +125,7 @@ function Send-PanelRequest($op,$line,$progress) {
   $note.ForeColor = $ink
   $note.Text = $progress
   foreach ($item in $actions) { $item.Enabled = $false }
+  $later.Enabled = $op -notin 'dismiss','recover'
   $entry.ReadOnly = $true
   [Console]::Out.WriteLine($line)
   [Console]::Out.Flush()
@@ -132,6 +134,7 @@ function Send-PanelRequest($op,$line,$progress) {
 function Receive-PanelReply {
   $line = $state.pending.GetAwaiter().GetResult()
   $state.pending = $null
+  $later.Enabled = $true
   if (!$line) { $form.Close(); return }
   $data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line)) | ConvertFrom-Json
   if ($data.saved) {
@@ -144,7 +147,7 @@ function Receive-PanelReply {
     $later.Text = 'Close'
     return
   }
-  if (!$data -or ($data.ok -and $state.op -in 'confirm','recover')) { $form.Close(); return }
+  if (!$data -or ($data.ok -and $state.op -in 'confirm','dismiss','recover')) { $form.Close(); return }
   foreach ($item in $actions) { $item.Enabled = $true }
   if ($state.stale -or $form.WindowState -eq 'Minimized') { return }
   if ($data.ok -eq $false) {
@@ -216,6 +219,7 @@ try {
   $note = New-ItemView Label '' 24 $y 520 63
   $row = $y+67
   $more = New-ItemView Button 'Details' 24 $row 104 38
+  $dismiss = New-ItemView Button 'Dismiss' 136 $row 94 38 10 Bold $accent
   $later = New-ItemView Button 'Later' 433 $row 111 38
   $preview = New-ItemView Button 'Preview answer' 235 $row 184 38 10 Bold
   $recover = New-ItemView Button 'Check & resume' 235 $row 184 38 10 Bold
@@ -223,7 +227,7 @@ try {
   $confirm = New-ItemView Button 'Confirm & resume' 345 $row 199 38 10 Bold
   $extra = New-ItemView TextBox '' 24 ($row+54) 520 91 9
   $extra.AccessibleName = 'Task and checkout details'
-  $actions = @($preview,$recover,$edit,$confirm,$useSuggestion)
+  $actions = @($preview,$recover,$edit,$confirm,$useSuggestion,$dismiss)
   foreach ($item in $preview,$recover,$confirm) {
     $item.BackColor = $ink
     $item.ForeColor = [Drawing.Color]::White
@@ -235,6 +239,12 @@ try {
     Set-PanelHeight
   })
   $later.Add_Click({ if ($state.phase -eq 'saved') { $form.Close() } else { $form.WindowState = 'Minimized' } })
+  $dismiss.Add_Click({
+    if ($state.phase -eq 'answer' -and !$state.pending) {
+      $entry.Text = ''
+      Send-PanelRequest 'dismiss' 'dismiss' 'Resuming without an answer or approval...'
+    }
+  })
   $edit.Add_Click({ Set-Phase 'answer'; [void]$entry.Focus() })
   function Start-Preview {
     if ($state.phase -ne 'answer' -or $state.pending) { return }

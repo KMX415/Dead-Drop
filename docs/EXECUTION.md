@@ -115,10 +115,14 @@ node execute.mjs plan --role builder --task TASK_ID --project "PROJECT_DIR" --ba
 
 With `--consult-peer`, the default is one question. Set `--max-questions 2` to allow one follow-up. Reserve one builder turn per question and at least one for the proposal. Four turns leave room for two questions, a proposal and one repair. Waiting uses no model turns and never extends the deadline. For a JSON plan, add `"consultation":{"peerId":"PEER_WORKER_ID","maxQuestions":2}` to the builder only. Review the peer and limits before [authorizing](#check-the-plan-before-running) and starting both execution listeners.
 
+The builder prompt asks the model to settle routine, reversible choices from the task, file, feedback and checks. When a missing fact blocks a proposal, it should ask the approved peer first if it can do so safely. It should involve you only for a genuine blocker or a choice you reserved. Models can still ask unnecessary questions. A peer reply cannot grant access or approve a change.
+
 Check `node execute.mjs status` on the builder.
 
 - **`awaiting_answer`** means the builder needs an `answer` from the selected peer with `reply_to` set to that question’s ID. Leave it unacknowledged for the builder. If it stalls, check the builder and peer listeners and the peer’s [results](NATIVE-WAKES.md#operate-and-recover).
 - **`held`** can mean a repeated question, an attempt beyond the budget or conflicting receipts. Run `node execute.mjs decision` privately to see the reason and, when available, the model’s withheld question or explanation. Treat `untrustedSummary` as advice. This offline command does not resume the job, send messages or change permissions. [Inspect the journal and mailbox](#check-or-stop) before taking action. Never resend a question or reset a budget to bypass a hold.
+
+If a **reviewer** stops without a verdict, run `node execute.mjs decision` privately in the **reviewer’s checkout**. It shows the reviewer’s explanation when recorded. Older journals may lack that text. A builder answer or dismissal cannot resolve a held review.
 
 ## Local builder alerts
 
@@ -134,7 +138,8 @@ The current worker remembers this preference. Desktop notices are off by default
 
 The banner fades. The **Dead Drop | Builder** window stays on the taskbar while the job is waiting. Open it privately to see the agent, file, question, deadline and turns left. **Details** shows the task ID and checkout. **Later** minimizes the window and clears the draft. Closing it leaves work paused. Reopen the current decision with `node execute.mjs alerts --open` in the builder checkout. Opening a window does not enable future alerts.
 
-- **For a question**, choose **Use suggestion** if available, or type your own answer and choose **Preview answer**. Review the exact text. **Edit** lets you change it. **Confirm & resume** gives the answer to the same builder and restarts its listener under the original limits. The reviewer still checks the proposal. The file may reveal the answer to mailbox members.
+- **No preference?** Choose **Dismiss**. One click discards any draft and restarts the same listener. The next builder turn sees that you declined to choose. It can pick a safe option within the existing task. It receives no answer or approval. If a required fact or permission is still missing, it should stop and explain why. Inspect the explanation with `node execute.mjs decision`.
+- **Want to choose?** Select **Use suggestion** or type your answer and choose **Preview answer**. Review the exact text. **Edit** lets you change it. **Confirm & resume** gives the answer to the same builder and restarts its listener under the original limits. The reviewer still checks the proposal. The file may reveal the answer to mailbox members.
 - **For an interrupted submission**, choose **Check & resume**. Dead Drop checks the existing receipt. A mismatch leaves the job paused. A match resumes the original listener without a second submission.
 
 Suggestions come from the builder’s existing model response. The prompt asks it to explain the evidence and omit a suggestion if the choices are equally supported. Suggestions can be wrong. They never authorize work. The extra text counts toward the builder account’s normal usage. Previewing an answer checks the live task without a model call. Resuming can spend the remaining authorized turns.
@@ -146,7 +151,39 @@ The local window checks the active decision while it is open. It uses the signed
 | Dead Drop needs your answer | Run `node execute.mjs decision` privately. Check the tradeoffs and [answer the held question](#answer-a-held-decision). |
 | Dead Drop needs a receipt check | Inspect `node execute.mjs decision` and [verify the existing submission](#recover-a-posted-proposal). |
 
-Only an eligible consultation hold raises one of these alerts. Waiting for a peer, exhausted limits and other errors do not trigger them. The banner contains fixed text. The question, suggestion, answer, project name, file path and worker ID stay out of the banner. If you use several checkouts, run `npm run hosts` or `npm run settings` in each to find the waiting builder. You can use these offline checks even with desktop alerts off.
+Only an eligible consultation hold raises one of these alerts. Waiting for a peer, exhausted limits and other errors do not trigger them. The banner contains fixed text. The question, suggestion, answer, project name, file path and worker ID stay out of the banner.
+
+### Find a missed decision
+
+Ask your agent “Check my Dead Drop decisions. Tell me which builders are waiting and when they expire.” You can also run `npm run decisions` in a configured Dead Drop checkout. It checks that worker, labeled `here`, even when desktop alerts are off.
+
+**Using several workers on this computer?** Choose one checkout to run the inbox from. Give each other worker a short label you recognize. For example, if you keep another Dead Drop checkout in a sibling directory named `Design Worker`, run these commands once from your chosen checkout.
+
+```sh
+node decision-inbox.mjs add design "../Design Worker"
+npm run decisions
+```
+
+Point to the **Dead Drop checkout** containing `runtime/`. Keep project code and mailbox storage separate. To forget the link, run `node decision-inbox.mjs remove design`. This only changes the local list. It leaves the other worker, its files and its access alone.
+
+The earliest deadline appears first. **Seen, still paused** means someone acknowledged the alert and the builder still needs a decision. **Could not check** means the worker may be missing, changed or unreadable. Check that checkout directly before removing and adding it again. An empty inbox only covers active clarification and receipt alerts. Run `node execute.mjs status` in the worker checkout for expired jobs, exhausted budgets and other stops.
+
+| What you want | What to run |
+| --- | --- |
+| Read a question and the reason for a suggestion privately | Copy the `node decision-inbox.mjs show ID` line printed under that builder. |
+| Bring back the decision window on Windows | Replace `show` with `open`. A request to an existing window can still require a click on the taskbar. |
+| Let your agent read the list | Run `node decision-inbox.mjs --json`. Deadlines are UTC in JSON and local time in the terminal. |
+
+Use the 16-character ID from the current list. If a hold changes, refresh the list. This ID cannot confirm an answer or acknowledge the full alert. To continue, [review and confirm the answer](#answer-a-held-decision) or [check the receipt](#recover-a-posted-proposal) in the original checkout.
+
+On Windows, `open` can reopen this checkout's own window. For a linked worker it only signals an existing window. If that window was closed, switch to the original trusted checkout shown and run the same `open ID` command there. Use a version with `decision-inbox.mjs` in both checkouts for this shortcut. On older workers with alerts, check `node execute.mjs alerts` and confirm the current decision before using `node execute.mjs alerts --open`. Use the CLI on macOS and Linux.
+
+**Privacy and limits**
+
+- The list shows labels, providers, alert type, status, deadline and turns left. Keep labels non-sensitive. Only request details in a private session. The selected question and suggestion are untrusted model text.
+- Link up to 32 other configured local workers. Use a short name starting with a letter or digit, followed by letters, digits, underscores or hyphens. Names are case-insensitive and limited to 32 ASCII characters. Use ordinary local folders. Network paths, symlinks and Windows junctions are unsupported.
+- The list is stored in the chosen checkout's ignored `runtime/decision-sources.json`. It is bound to that checkout and worker. Each linked checkout needs its own saved mailbox configuration and worker. There is no automatic discovery, recursive linking or remote machine lookup.
+- Listing and inspection read local state. They use no model turns, make no GitHub requests and leave the hold untouched. Opening a window never answers, acknowledges or resumes a job. The original execution checks still apply before work continues.
 
 ### Delivery and recovery
 
@@ -160,7 +197,17 @@ Only the active plan in this checkout is reported. The alert disappears on resol
 
 ## Answer a held decision
 
-A builder might ask whether to keep an existing label after a peer clarified the required number. You can answer that one question and continue the same job. No dashboard or replacement task is needed.
+A builder might ask whether to keep a label after a peer clarified the required number. You can leave the choice to the builder or supply the label yourself. Both paths use the same one-time opportunity to resume the job.
+
+**To leave the choice to the builder**, run these in its trusted checkout after the prior listener exits. Review the task and limits in the first command’s output. Replace `DIGEST` with that dismissal preview’s full `confirm` value. The first two commands check the live mailbox and save your intent locally without calling a model. The listener can then spend the remaining authorized turns.
+
+```sh
+node execute.mjs dismiss
+node execute.mjs dismiss --confirm DIGEST
+node execute.mjs listen
+```
+
+**To give a specific answer**, follow these steps.
 
 1. In the builder checkout, run `node execute.mjs decision` privately. Check the untrusted summary and the suggested next step. Wait for the prior listener to exit. If the builder is still **waiting** for a peer, leave the answer to that peer.
 2. When the command offers `resolve`, save your answer in an ignored local file such as `runtime/answer.json`. Use one line of up to 500 characters without leading or trailing spaces. Leave out credentials, worker IDs and commands.
@@ -184,7 +231,7 @@ node execute.mjs listen
 
 The listener rechecks permissions, the original task revision and the blocked run. Only the next builder turn receives the clarification. Dead Drop sends a fixed review summary for that turn. The proposed **file contents** still go to the private mailbox and reviewer and may include your answer. Keep sensitive material out of the answer. The local journal retains it until that turn is reconciled. An interrupted job can retain it longer.
 
-**Limits.** One clarification per builder plan, before the first review, with at least one turn left. It covers a request for a decision, a repeated question or the question limit. Further peer questions close once you answer. The task, approved scope, reviewer, checks, remaining turns and deadline stay fixed. A second hold, old holds without a matching receipt, conflicting messages, stopped or expired work and uncertain provider outcomes require inspection. Do not reset budgets or restore old journal files to continue. Use `node execute.mjs stop` to cancel an eligible held job.
+**Limits.** One answer or dismissal per consultation-enabled builder plan, before the first review, with at least one turn left. It covers a request for a decision, a repeated question or the question limit. Further peer questions close once you answer or dismiss. The task, approved scope, reviewer, checks, remaining turns and deadline stay fixed. A second hold, old holds without a matching receipt, conflicting messages, stopped or expired work and uncertain provider outcomes require inspection. Do not reset budgets or restore old journal files to continue. Use `node execute.mjs stop` to cancel an eligible held job.
 
 ## Recover a posted proposal
 

@@ -5,7 +5,7 @@ import {validateCandidate,readSource} from './execution-files.mjs';
 import {promptFor,requestChange} from './execution-model.mjs';
 import {publish,reserve,verifyLease,runFor,receipt,finish} from './execution-store.mjs';
 import {askLimit,canAsk,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
-import {decisionEvidence,rememberDecision,resumedKey,verifyDecision} from './execution-resolution.mjs';
+import {decisionEvidence,modelResolution,rememberDecision,resumedKey,verifyDecision} from './execution-resolution.mjs';
 
 const subject=({task,cycle})=>digest([task,cycle]);
 function restrict(ctx,snapshot,lease=false) {
@@ -73,6 +73,7 @@ async function reconcile(ctx,snapshot,root) {
   if(j.resolution) {
     // Retain the local answer only until this exact turn is reconciled.
     j.decisionUsed=true;
+    if(j.resolution.kind==='dismiss')j.decisionDismissed=true;
     delete j.resolution;
     delete j.decisionReceipt;
     delete j.decision;
@@ -81,6 +82,7 @@ async function reconcile(ctx,snapshot,root) {
   if(answer.action==='ask')return save('waiting','awaiting_answer');
   if(answer.action==='hold') {
     if(c.consultation)rememberDecision(j,pending,run);
+    else if(c.role==='reviewer')j.decision=answer.summary; // Local explanation only, no resolution receipt.
     return save('held',answer.limit??'provider_requested_decision');
   }
   if(answer.action==='retry') {
@@ -204,7 +206,7 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
   const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
   const input={role:c.role,path:c.path,source,task,previousReview,consultation,candidate:j.retry?.content??previous?.content,
-    ...(j.resolution && {operatorDecision:{question:j.decision,answer:j.resolution.answer}}),
+    ...(j.resolution && {operatorDecision:modelResolution(j.decision,j.resolution)}),
     feedback:j.retry?.summary??feedback,checks:c.checks};
   // A new candidate or review may contain rejected data even after a safe plan.
   // Check the complete prompt before starting a shared run or acquiring a claim.

@@ -14,7 +14,7 @@ export const executionUsage = [
   '  Alternatively, use node execute.mjs plan --input FILE for a complete JSON plan.',
   'Review the plan, then repeat the same options with authorize in place of plan and add --confirm DIGEST.',
   'node execute.mjs once | watch | status | stop',
-  'node execute.mjs decision   Inspect a held consultation locally. May show private, untrusted model text.',
+  'node execute.mjs decision   Inspect a held consultation or review locally. May show private, untrusted model text.',
   'node execute.mjs alerts   Check the current local alert and its event ID offline.',
   'node execute.mjs alerts --open   Reopen the pending Dead Drop window on Windows.',
   'node execute.mjs alerts --desktop on|off   Opt in or out of generic notices for this worker.',
@@ -23,6 +23,7 @@ export const executionUsage = [
   'node execute.mjs resolve --input FILE [--confirm DIGEST]',
   '  Preview a held builder decision privately with a JSON file containing only {"answer":"..."}.',
   '  Repeat with the preview digest to save the answer locally. Run listen separately to continue.',
+  'node execute.mjs dismiss [--confirm DIGEST]   Leave the choice to the builder. Preview, confirm, then listen.',
   'node execute.mjs reconcile   Check a held decision proposal against its shared receipt. Local recovery only.',
   'node execute.mjs listen   Follow just the locally authorized plan until it stops or expires.',
   'node execute.mjs start --independent   Windows only. Continue after the launching app closes.',
@@ -65,7 +66,7 @@ export function parseExecutionArgs([action,...args]) {
     check(!args.length,'This command accepts no options.');
     return {action};
   }
-  check(['plan','authorize','resolve'].includes(action),'Choose plan, authorize, once, watch, listen, start, status, decision, resolve or stop.');
+  check(['plan','authorize','resolve','dismiss'].includes(action),'Choose plan, authorize, once, watch, listen, start, status, decision, resolve, dismiss or stop.');
   let parsed;
   try { parsed = parseArgs({args,options,tokens:true}); }
   catch { throw new ExecutionInputError('Unknown option or missing value.'); }
@@ -77,6 +78,11 @@ export function parseExecutionArgs([action,...args]) {
     seen.add(name);
   }
   const {input,confirm,...flags} = parsed.values;
+  if (action==='dismiss') {
+    check(input===undefined && !Object.keys(flags).length,'Use dismiss with an optional --confirm DIGEST only.');
+    check(confirm===undefined || /^[0-9a-f]{64}$/.test(confirm),'Use the full digest from the dismissal preview.');
+    return {action,confirm};
+  }
   if (action==='resolve') {
     check(input?.trim() && !Object.keys(flags).length,'Use resolve --input FILE with an optional --confirm DIGEST.');
     check(confirm===undefined || /^[a-f0-9]{64}$/.test(confirm),'Use the full digest from the decision preview.');

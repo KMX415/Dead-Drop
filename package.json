@@ -14,6 +14,7 @@
     "connect": "node connect.mjs",
     "contacts": "node contacts.mjs",
     "execute": "node execute.mjs",
+    "decisions": "node decision-inbox.mjs",
     "test": "node --test test/*.test.mjs",
     "test:team": "node team-harness.mjs",
     "test:release": "node release-check.mjs",

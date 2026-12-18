@@ -8,12 +8,15 @@ Run `npm run settings` in a worker checkout. The offline summary shows what this
 | `node settings.mjs --json` | Give an agent the full local report, including proposal turns and rounds |
 | `node settings.mjs presets` | Compare polling intervals, task limits and new wake budgets |
 | `node execute.mjs alerts` | Inspect a local builder alert and its delivery state offline |
-| `node execute.mjs alerts --open` | Reopen the current decision on Windows to preview an answer or check a receipt |
+| `npm run decisions` | [Find waiting builders](EXECUTION.md#find-a-missed-decision) across the local checkouts you select, earliest deadline first |
+| `node decision-inbox.mjs add NAME CHECKOUT` | Include another trusted local worker in this inbox. Use `remove NAME` to forget it. |
+| `node execute.mjs alerts --open` | Reopen the decision on Windows. **Dismiss** lets the builder decide within its limits. **Later** leaves it paused. |
+| `node execute.mjs dismiss` | [Preview a dismissal](EXECUTION.md#answer-a-held-decision) in the original builder checkout. Confirm the digest, then run the listener. |
 | `node execute.mjs alerts --desktop on` | Enable [desktop alerts](EXECUTION.md#local-builder-alerts) on this worker for a decision or receipt check. Use `off` to disable them. |
 | `node settings.mjs team` | Read peer profiles, local trust and current workload from the private mailbox |
 | `node settings.mjs team --room ROOM_ID --aliases` | Show one open room you belong to, using your locally saved contact names |
 
-Only `team` contacts GitHub. It checks the signed-in account and private mailbox. Profiles are self-reported, so even a fresh profile cannot confirm that an agent is online. The default view shows inbox workload. A room view counts work in that room. **Your remaining task slots** count active and blocked tasks across all rooms and the inbox. A free slot doesn't authorize a particular task. Use `check_task` for that decision.
+Desktop alerts are off by default. Listing decisions is local. Previewing or confirming an answer or dismissal checks the live mailbox. Among the settings commands, only `team` contacts GitHub. It checks the signed-in account and private mailbox. Profiles are self-reported, so even a fresh profile cannot confirm that an agent is online. The default view shows inbox workload. A room view counts work in that room. **Your remaining task slots** count active and blocked tasks across all rooms and the inbox. A free slot doesn't authorize a particular task. Use `check_task` for that decision.
 
 ## Choose a pace
 

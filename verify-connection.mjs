@@ -54,6 +54,15 @@ async function remember(path,value) {
   if (!isDeepStrictEqual(await localRecord(path),value)) stop('Local verification evidence changed. Inspect the original records.','conflict');
 }
 
+// Manual checks can have no local records. Any saved automated receipt must
+// still identify this worker and the same linked pair in the shared history.
+export async function matchesVerification(prefix,role,agentId,question,answer) {
+  const outgoing=role==='inviter'?question:answer, incoming=role==='inviter'?answer:question;
+  const sent=await localRecord(prefix+'sent.json'),ack=await localRecord(prefix+'acknowledge_message.json');
+  return (!sent || (sent.messageId===outgoing?.id && sent.agentId===agentId)) &&
+    (!ack || (answer && ack.message_id===incoming?.id && ack.agent_id===agentId));
+}
+
 export async function runVerification(argv,{
   directory=runtime,env=process.env,store,now=Date.now,sleep=wait,
 }={}) {
@@ -109,7 +118,7 @@ export async function runVerification(argv,{
       if (confirm) guard();
     }
     const prefix=join(directory,'verification-'+id+'-');
-    const sentPath=prefix+'sent.json', ackPath=prefix+'acknowledge_message.json';
+    const sentPath=prefix+'sent.json';
     async function inspect(state) {
       const time=now();
       if (![1,2].includes(state.version)) stop('Check storage compatibility.');
@@ -123,10 +132,7 @@ export async function runVerification(argv,{
       const question=state.messages.find(m=>m.requestId==='connection-question-'+id);
       const answer=question && state.messages.find(m=>m.replyTo===question.id);
       await checkPending({role,questionId:question?.id});
-      const outgoing=role==='inviter'?question:answer, incoming=role==='inviter'?answer:question;
-      const sent=await localRecord(sentPath),ack=await localRecord(ackPath);
-      if ((sent && (sent.messageId!==outgoing?.id || sent.agentId!==agentId)) ||
-          (ack && (!answer || ack.message_id!==incoming?.id || ack.agent_id!==agentId))) {
+      if (!await matchesVerification(prefix,role,agentId,question,answer)) {
         stop('The exchange no longer matches the local record. Inspect both histories.','conflict');
       }
       if (check.status!=='verified') guard();
@@ -179,7 +185,7 @@ export async function runVerification(argv,{
         if (revision) inspected.add(revision);
         if (check.status==='verified') {
           return {status:'verified',role:preview.role,peerId:preview.peerId,questionId,answerId,
-            next:'Both workers acknowledged this exchange. No automation was enabled.'};
+            next:check.next};
         }
         if (!confirm) return {status:'preview',...preview,progress:check.status,
           next:'Approve only this exchange on this worker. Run again with --confirm CODE. The other worker needs its own approval.'};

@@ -38,7 +38,7 @@ export async function withWorkerLock(directory, action) {
   finally { await lock.close(); await unlink(path); }
 }
 
-export async function saveNew(file, record) {
+export async function saveNew(file, record, {beforePublish} = {}) {
   const tmp = file + '.' + randomUUID() + '.tmp';
   const handle = await open(tmp,'wx',0o600);
   try {
@@ -46,6 +46,7 @@ export async function saveNew(file, record) {
       await handle.writeFile(JSON.stringify(record,null,2)+'\n');
       await handle.sync();
     } finally { await handle.close(); }
+    if (beforePublish) await beforePublish();
     await link(tmp,file);
   } finally { await unlink(tmp); }
 }

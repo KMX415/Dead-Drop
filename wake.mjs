@@ -11,9 +11,13 @@ import { acquireListener, listenerStatus, readJSON, writeJSON } from './listener
 import { GitHubStore } from './github.mjs';
 import { checkGateway } from './hermes-gateway.mjs';
 import { providerAvailability } from './native-provider.mjs';
+import { manageConsultation } from './consultation.mjs';
 
 const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
 const usage = [
+  'node wake.mjs plan --invite LOCATOR --provider codex|claude|cursor|hermes [--reply]',
+  'node wake.mjs configure --invite LOCATOR --provider PROVIDER [--reply] --confirm CODE',
+  '  One new question from a verified peer. Review the preview and repeat the same options within five minutes.',
   'node wake.mjs configure --provider codex|claude|cursor|hermes --peer WORKER_ID [--peer WORKER_ID] --hours N',
   '  [--kinds question,handoff,review_request,accept_task,review_submission,revise_submission,verify_handoff]',
   '  [--preset conservative|balanced|active | --max-turns 20] [--timeout-seconds 120] [--reply]',
@@ -144,6 +148,9 @@ export async function checkProvider(root = runtime, env = process.env, roomId) {
 
 async function main([action, ...args]) {
   if (action === '--help') return console.log(usage);
+  if (action === 'plan' || (action === 'configure' && args.some(arg => /^--(invite|confirm)(=|$)/.test(arg)))) {
+    return print(await manageConsultation(action, args));
+  }
   if (action === 'status' && args.length === 1 && args[0] === '--rooms') return print(await inspectRooms());
   const index = args.indexOf('--room');
   const roomId = index === -1 ? undefined : validateRoomId(args[index+1]);

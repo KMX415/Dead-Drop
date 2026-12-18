@@ -41,11 +41,17 @@ async function executable(name, directories = executablePaths()) {
   }
   throw failure('UNAVAILABLE');
 }
-function environment() {
+export function localCliEnvironment(source=process.env) {
   // Restrict inheritance to OS and user profile settings. Each CLI uses its own saved login.
   const keep = /^(HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XDG_STATE_HOME|XDG_CACHE_HOME|XDG_RUNTIME_DIR|PATHEXT|SystemDrive|SystemRoot|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|TEMP|TMP|TMPDIR|APPDATA|LOCALAPPDATA|ProgramFiles|ProgramFiles\(x86\)|ProgramW6432|ComSpec|windir|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|LANG|ALLUSERSPROFILE|ProgramData)$/i;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)));
-  env.PATH = executablePaths().join(delimiter);
+  const env = Object.fromEntries(Object.entries(source).filter(([key]) => keep.test(key)));
+  const paths=executablePaths(source);
+  if(paths.length)env.PATH = paths.join(delimiter);
+  return env;
+}
+function environment() {
+  const env=localCliEnvironment();
+  env.PATH??='';
   env.NO_OPEN_BROWSER = '1';
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   return env;

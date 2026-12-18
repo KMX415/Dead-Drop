@@ -8,6 +8,7 @@ import { nativeScope, nativeSummary, readNative } from './native-wake.mjs';
 import { wakeDirectory } from './native-config.mjs';
 import { providerAvailability } from './native-provider.mjs';
 import { assertToolAllowed, normalizeAllowedTools } from './tool-access.mjs';
+import { inspectExecutionAlerts } from './execution-alerts.mjs';
 
 const runtime = new URL('./runtime/', import.meta.url);
 const providers = ['codex', 'claude', 'cursor', 'hermes'];
@@ -104,6 +105,36 @@ async function inspectChannel({root,saved,env,now,availability}, roomId) {
   } catch { return stop('invalid_state'); }
 }
 
+// The exact acknowledgement ID belongs only in the dedicated alerts command.
+// Keep this projection explicit so future alert fields stay out of general reports.
+function alertOverview({desktop,status,event}) {
+  const result = {desktop,status};
+  if (event) {
+    const {kind,remainingTurns,expiresAt,delivery} = event;
+    result.event = {kind,remainingTurns,expiresAt,delivery,next:'node execute.mjs decision'};
+  }
+  return result;
+}
+
+export function formatExecutionAlerts(alerts) {
+  if (!alerts) return [];
+  const {desktop,status,event} = alerts;
+  if (status === 'unavailable') return ['Builder alerts unavailable | check node execute.mjs alerts'];
+  const preference = desktop ? 'on' : 'off | enable with node execute.mjs alerts --desktop on';
+  if (!event) return ['Desktop alerts   '+preference];
+  const delivery = {
+    pending:status==='pending' && 'desktop request pending', accepted:'desktop request accepted',
+    failed:'desktop request failed', uncertain:'desktop delivery unconfirmed',
+  }[event.delivery];
+  const need = event.kind === 'receipt' ? 'Check the submission receipt' : 'Builder needs your answer';
+  return [
+    [need, event.remainingTurns+' '+(event.remainingTurns===1?'turn':'turns')+' left', 'expires '+event.expiresAt].join(' | '),
+    '  Inspect privately with node execute.mjs decision',
+    ...(process.platform==='win32'?['  Reopen the Dead Drop window with node execute.mjs alerts --open']:[]),
+    ['  Alert '+status,delivery,!desktop && status==='pending' && 'desktop alerts '+preference].filter(Boolean).join(' | '),
+  ];
+}
+
 export async function inspectHosts(dir = runtime, env = process.env, now = Date.now(), availability = providerAvailability) {
   const root = resolve(dir instanceof URL ? fileURLToPath(dir) : dir);
   let saved;
@@ -132,10 +163,11 @@ export async function inspectHosts(dir = runtime, env = process.env, now = Date.
   } catch (error) {
     if (error.code !== 'ENOENT') rooms.push({mode:'paused', condition:'invalid_state'});
   }
-  return {providers:capabilities, inbox, rooms, schedule:await scheduleObservation(root, saved, now)};
+  const alerts = saved ? alertOverview(await inspectExecutionAlerts(root,env,now)) : undefined;
+  return {providers:capabilities, inbox, rooms, alerts, schedule:await scheduleObservation(root, saved, now)};
 }
 
-export function formatHosts({providers, inbox, rooms, schedule}) {
+export function formatHosts({providers, inbox, rooms, schedule, alerts}) {
   const label = value => value?.replaceAll('_',' ');
   const requirement = p => {
     if (p.native === 'gateway') return p.availability === 'available' ? 'key present' : 'key missing or invalid';
@@ -154,6 +186,7 @@ export function formatHosts({providers, inbox, rooms, schedule}) {
     'Local checks cover executables or gateway configuration only. Sign-in, connectivity and future replies remain unverified.',
     channel('Inbox',inbox),
     ...rooms.map(c => channel('Room ' + (c.roomId ?? 'unknown'),c)),
+    ...formatExecutionAlerts(alerts),
     ['Schedule receipt',label(schedule.status),schedule.client,schedule.observedAt].filter(Boolean).join(' | '),
     'Verify any schedule in its host. There is no automatic switch to another provider or schedule.',
     'For an execution listener, inspect node execute.mjs status before resuming work.',

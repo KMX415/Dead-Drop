@@ -76,8 +76,8 @@ export async function executionMonitoring(directory,at=Date.now(),channel) {
   return {monitoring:state.status==='running',listener:state.status,pid:state.pid,nextCheckAt:state.nextCheckAt};
 }
 
-export async function listenExecution({directory,env=process.env,store,now=Date.now,sleep=delay,invoke,
-  expectedBinding,cliDirectory,verifyLaunch}={}) {
+export async function listenExecution({directory,env=process.env,store,now=Date.now,sleep=delay,invoke,desktopNotify,
+  expectedBinding,cliDirectory,verifyLaunch,onReady}={}) {
   if (env.DEAD_DROP_TOOLS!==undefined) throw new Error('Restricted sessions cannot listen for execution');
   const target=await executionTarget(directory);
   if (!target || (expectedBinding!==undefined && expectedBinding!==target.binding)) throw new Error('Check the approved execution plan');
@@ -106,7 +106,7 @@ export async function listenExecution({directory,env=process.env,store,now=Date.
     marker=channel.marker;
     const state=join(scope,'listener-state.json');
     const {checkChannel}=channel;
-    const step={directory,env,store,now,invoke,cliDirectory,monitorRun:monitor.name,checkChannel,watch:{target:binding}};
+    const step={directory,env,store,now,invoke,desktopNotify,cliDirectory,monitorRun:monitor.name,checkChannel,watch:{target:binding}};
     let failures=0,revision,refreshAt=0,progress=false,activeAt=now();
     const publish=async (nextCheckAt,reason)=>{
       if ((await listenerOwner(scope))?.name!==channel.name ||
@@ -116,6 +116,9 @@ export async function listenExecution({directory,env=process.env,store,now=Date.
         run:channel.name,monitorRun:monitor.name,binding:workerKey(saved),executionBinding:binding,
         executionWake:true,nativeWake:false,messagesOnly:false,options,observedAt:now(),nextCheckAt,failures,reason,
       });
+      // A window can report startup only after the listener is observable.
+      // verifyLaunch is an earlier authorization check for independent hosts.
+      if(onReady){const ready=onReady;onReady=undefined;ready();}
     };
     for (;;) {
       const current=await executionStatus(directory,now());

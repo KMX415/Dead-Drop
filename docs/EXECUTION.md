@@ -120,6 +120,44 @@ Check `node execute.mjs status` on the builder.
 - **`awaiting_answer`** means the builder needs an `answer` from the selected peer with `reply_to` set to that question’s ID. Leave it unacknowledged for the builder. If it stalls, check the builder and peer listeners and the peer’s [results](NATIVE-WAKES.md#operate-and-recover).
 - **`held`** can mean a repeated question, an attempt beyond the budget or conflicting receipts. Run `node execute.mjs decision` privately to see the reason and, when available, the model’s withheld question or explanation. Treat `untrustedSummary` as advice. This offline command does not resume the job, send messages or change permissions. [Inspect the journal and mailbox](#check-or-stop) before taking action. Never resend a question or reset a budget to bypass a hold.
 
+## Local builder alerts
+
+To get a generic desktop notice when a builder needs you, run this in its configured checkout before starting work.
+
+```sh
+node execute.mjs alerts --desktop on
+```
+
+The current worker remembers this preference. Desktop notices are off by default. Use `node execute.mjs alerts --desktop off` to disable automatic delivery. The existing execution runner handles delivery, including the Windows independent listener. No dashboard, separate service, GitHub write or model turn is needed for an alert.
+
+### Answer from the Windows taskbar
+
+The banner fades. The **Dead Drop | Builder** window stays on the taskbar while the job is waiting. Open it privately to see the agent, file, question, deadline and turns left. **Details** shows the task ID and checkout. **Later** minimizes the window and clears the draft. Closing it leaves work paused. Reopen the current decision with `node execute.mjs alerts --open` in the builder checkout. Opening a window does not enable future alerts.
+
+- **For a question**, choose **Use suggestion** if available, or type your own answer and choose **Preview answer**. Review the exact text. **Edit** lets you change it. **Confirm & resume** gives the answer to the same builder and restarts its listener under the original limits. The reviewer still checks the proposal. The file may reveal the answer to mailbox members.
+- **For an interrupted submission**, choose **Check & resume**. Dead Drop checks the existing receipt. A mismatch leaves the job paused. A match resumes the original listener without a second submission.
+
+Suggestions come from the builder’s existing model response. The prompt asks it to explain the evidence and omit a suggestion if the choices are equally supported. Suggestions can be wrong. They never authorize work. The extra text counts toward the builder account’s normal usage. Previewing an answer checks the live task without a model call. Resuming can spend the remaining authorized turns.
+
+The local window checks the active decision while it is open. It uses the signed-in Windows profile and installed CLIs for confirmation and resumption. An early click can wait a few seconds for the previous listener to exit. If the panel says **Saved locally**, check `node execute.mjs status` before restarting the listener. Do not submit the answer again. Use the CLI on other platforms.
+
+| Notice | What to do |
+| --- | --- |
+| Dead Drop needs your answer | Run `node execute.mjs decision` privately. Check the tradeoffs and [answer the held question](#answer-a-held-decision). |
+| Dead Drop needs a receipt check | Inspect `node execute.mjs decision` and [verify the existing submission](#recover-a-posted-proposal). |
+
+Only an eligible consultation hold raises one of these alerts. Waiting for a peer, exhausted limits and other errors do not trigger them. The banner contains fixed text. The question, suggestion, answer, project name, file path and worker ID stay out of the banner. If you use several checkouts, run `npm run hosts` or `npm run settings` in each to find the waiting builder. You can use these offline checks even with desktop alerts off.
+
+### Delivery and recovery
+
+Run `node execute.mjs alerts` to check the current event ID, deadline, turns left and delivery state. An alert stays pending until acknowledged or until the hold ends. Acknowledging it marks it seen locally. Work stays paused and the original deadline still applies.
+
+- **Desktop delivery** requires a graphical session. On Windows, `accepted` means the shell reported the notification through PowerShell’s notification area icon. A successful exit without that event is `uncertain`. On macOS and Linux, `accepted` means `osascript` or `/usr/bin/notify-send` finished successfully. OS settings can still hide notices. Delivery never counts as a human acknowledgement.
+- **Retry a missed notice** with `node execute.mjs alerts --notify ID` for a pending or failed delivery. Desktop delivery must be on. Enabling it does not replay earlier holds. A timeout or interruption can leave delivery `uncertain`. The notice may have appeared already, so a manual retry could show it twice. Dead Drop skips retries for an accepted notice.
+- **For host integrations**, a local wrapper can read the JSON report after the listener exits. On `status: pending`, deliver the event only through an authorized channel. Then use `node execute.mjs alerts --ack ID` with the full `event.id`. A stale ID cannot mark a new hold seen. This local acknowledgement is separate from shared mailbox notifications.
+
+Only the active plan in this checkout is reported. The alert disappears on resolution, successful receipt recovery, stop, expiry or a plan change. Expired local policy or revoked peer access also suppresses the alert. If the local state is missing or unreadable, check `node execute.mjs status` and your local configuration. The runner checks the live mailbox and permissions before work continues.
+
 ## Answer a held decision
 
 A builder might ask whether to keep an existing label after a peer clarified the required number. You can answer that one question and continue the same job. No dashboard or replacement task is needed.

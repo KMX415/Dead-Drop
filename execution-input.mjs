@@ -13,7 +13,9 @@ export const executionUsage = [
   '  Alternatively, use node execute.mjs plan --input FILE for a complete JSON plan.',
   'Review the plan, then repeat the same options with authorize in place of plan and add --confirm DIGEST.',
   'node execute.mjs once | watch | status | stop',
-  'Only once and watch run work. A proposal shares file content with your provider and private mailbox.',
+  'node execute.mjs listen   Follow just the locally authorized plan until it stops or expires.',
+  'node execute.mjs start --independent   Windows only. Continue after the launching app closes.',
+  'Only once, watch, listen and start run work. Proposals share file content with the provider and private mailbox.',
   'Keep secrets out of shell history, checks and shared files. See docs/EXECUTION.md.',
 ].join('\n');
 
@@ -34,11 +36,15 @@ const options = {
 };
 
 export function parseExecutionArgs([action,...args]) {
-  if (['once','watch','status','stop'].includes(action)) {
-    check(!args.length,'Only plan and authorize accept options.');
+  if (action==='start') {
+    check(args.length===1&&args[0]==='--independent','Use start --independent on Windows.');
     return {action};
   }
-  check(['plan','authorize'].includes(action),'Choose plan, authorize, once, watch, status or stop.');
+  if (['once','watch','listen','status','stop'].includes(action)) {
+    check(!args.length,'This command accepts no options.');
+    return {action};
+  }
+  check(['plan','authorize'].includes(action),'Choose plan, authorize, once, watch, listen, start, status or stop.');
   let parsed;
   try { parsed = parseArgs({args,options,tokens:true}); }
   catch { throw new ExecutionInputError('Unknown option or missing value.'); }

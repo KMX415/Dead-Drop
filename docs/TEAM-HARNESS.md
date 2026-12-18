@@ -108,7 +108,7 @@ sandboxes. The live exercise uses one provider account, local storage, and manua
 process launches; it does not test provider diversity, host schedules, GitHub
 permissions, independent project priorities, or measured productivity gains.
 
-See [live acceptance](LIVE-ACCEPTANCE.md#listener-continuity) for separate
-two-machine checks. A complete field trial would also cover independent
+See [live acceptance](LIVE-ACCEPTANCE.md#cross-account-review) for the
+cross-account review and separate two-machine checks. A complete field trial would also cover independent
 projects and schedules, negotiation, declined work and reuse of a reviewed
 lesson across accounts. Record decisions that needed a human along the way.

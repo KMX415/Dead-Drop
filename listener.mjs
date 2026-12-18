@@ -50,7 +50,9 @@ export async function runListener({directory = runtime, store = new GitHubStore(
   const journal = join(directory, 'listener-state.json');
   let consumer;
   const stopping = async () => signal?.aborted || consumer?.expired() || await readJSON(stopPath);
+  const ownsChannel = async () => (await listenerOwner(directory))?.name === lock.name;
   async function checkBinding() {
+    if (!await ownsChannel()) throw new Error('Listener ownership changed. Check the active listener.');
     const current = await identity(root, readRepo());
     if (workerKey(current) !== workerKey(saved)) throw new Error('Saved worker changed. Restart the listener.');
   }
@@ -87,7 +89,7 @@ export async function runListener({directory = runtime, store = new GitHubStore(
         } catch (error) {
           // Background stderr is discarded. Leave a content-free diagnostic
           // even if a connection fails before a turn reaches the native journal.
-          await writeJSON(journal, {...data, ...owner, options,
+          if (await ownsChannel()) await writeJSON(journal, {...data, ...owner, options,
             reason:error.providerHint ?? 'Native wake paused. Review wake status and results, then check access with npm run doctor.'});
           throw error;
         }
@@ -97,6 +99,7 @@ export async function runListener({directory = runtime, store = new GitHubStore(
             data.reason = outcome.event === 'waiting_for_worker'
               ? 'Reconcile the unfinished worker run.' : 'Inspect the pending CLI reply before continuing.';
             status.reason = data.reason;
+            await checkBinding();
             await writeJSON(journal, {...data, ...owner, options});
           }
         }
@@ -116,7 +119,7 @@ export async function runListener({directory = runtime, store = new GitHubStore(
       }
     }
   } finally {
-    await lock.release();
+    if (await ownsChannel()) await lock.release();
     await rm(stopPath, {force: true});
   }
 }

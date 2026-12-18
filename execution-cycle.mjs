@@ -80,8 +80,12 @@ async function reconcile(ctx,snapshot,run) {
     j.submitted=expected.id;
     return save('progress','review_requested');
   }
-  requireThat(record.action===answer.action && record.artifacts[0]==='checked:'+pending.proposal,'Verdict receipt changed');
+  requireThat(record.action===answer.action && record.summary===answer.summary.trim() &&
+    digest(record.artifacts)===digest(['checked:'+pending.proposal]),'Verdict receipt changed');
   if(answer.action==='approve')return save('completed','review_approved');
+  // Fresh provider sessions have no previous conversation. Pin only this
+  // reviewer's own recorded correction for the next round.
+  j.reviewDigest=digest([cycle.id,record]);
   return cycle.phase==='exhausted'?save('held','review_budget'):save('progress','changes_requested');
 }
 
@@ -126,7 +130,27 @@ async function deliver(ctx,snapshot) {
   return reconcile(ctx,ctx.scope(state),runFor(state,c,pending.id));
 }
 
-async function modelTurn(ctx,snapshot,previous) {
+function priorCorrection(c,j,task,cycle) {
+  if(c.role!=='reviewer')return;
+  const current=cycle.history.at(-1);
+  requireThat(current?.actorId===cycle.builderId && current.round===cycle.round &&
+    current.taskRevision===task.revision && cycle.round===j.round+1,'Unexpected review sequence');
+  if(cycle.round===1) {
+    requireThat(current.action==='submit' && cycle.history.length===1,'Expected first submission');
+    return;
+  }
+  const prior=cycle.history.at(-2);
+  requireThat(current.action==='resubmit' && cycle.id===j.cycleId && prior?.action==='request_changes' &&
+    prior.actorId===c.agentId && prior.round===j.round && prior.taskRevision===task.revision-1 &&
+    digest([cycle.id,prior])===j.reviewDigest,'Previous review does not match the local receipt');
+  const checked=submission(c,j,{revision:prior.taskRevision},{
+    ...cycle,history:cycle.history.slice(0,-2),round:prior.round,submittedTaskRevision:prior.taskRevision,
+  });
+  requireThat(digest(prior.artifacts)===digest(['checked:'+checked.id]),'Previous proposal changed');
+  return {round:prior.round,action:prior.action,summary:prior.summary};
+}
+
+async function modelTurn(ctx,snapshot,previous,previousReview) {
   const {config:c,journal:j,now,persist,store,save}=ctx;
   const pending=j.pending;
   const guarded=restrict(ctx,snapshot,true);
@@ -134,7 +158,7 @@ async function modelTurn(ctx,snapshot,previous) {
   const source=await verifiedSource(ctx);
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
   const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
-  const input={role:c.role,path:c.path,source,task,candidate:j.retry?.content??previous?.content,
+  const input={role:c.role,path:c.path,source,task,previousReview,candidate:j.retry?.content??previous?.content,
     feedback:j.retry?.summary??feedback,checks:c.checks};
   // A new candidate or review may contain rejected data even after a safe plan.
   // Check the complete prompt before starting a shared run or acquiring a claim.
@@ -150,9 +174,18 @@ async function modelTurn(ctx,snapshot,previous) {
     }catch{abort.abort();}
   },1000);
   timer.unref();
+  let preflightError;
   const beforeDispatch=async()=>{
-    requireThat(await store.verify()===ctx.login,'Account changed before dispatch');
-    const latest=(await store.read()).state;
+    let latest;
+    try {
+      requireThat(await store.verify()===ctx.login,'Account changed before dispatch');
+      latest=(await store.read()).state;
+    } catch (error) {
+      // The provider boundary redacts guard errors. Keep our own read failure
+      // for the engine to classify without trusting an error from the model.
+      preflightError=error;
+      throw error;
+    }
     await guarded.guard(latest);
     ctx.reservedState=latest;
     requireThat(pending.stage==='prepared' && j.turns<c.maxTurns,'Turn already spent');
@@ -163,10 +196,12 @@ async function modelTurn(ctx,snapshot,previous) {
   let answer;
   try {
     answer=await requestChange({...input,provider:c.provider,
-      signal:abort.signal,timeoutMs,invoke:ctx.invoke,beforeDispatch});
+      signal:abort.signal,timeoutMs,invoke:ctx.invoke,cliDirectory:ctx.cliDirectory,beforeDispatch});
+  } catch (error) {
+    if(error?.code==='DISPATCH_BLOCKED' && preflightError)throw preflightError;
+    throw error;
   } finally { clearInterval(timer); }
   requireThat(!abort.signal.aborted && pending.stage==='dispatched','Dispatch interrupted');
-  requireThat(await store.verify()===ctx.login,'Account changed during provider turn');
   await guarded.guard(ctx.reservedState);
   if(answer.action==='propose') {
     const {failures}=await validateCandidate(c,answer.content);
@@ -176,7 +211,10 @@ async function modelTurn(ctx,snapshot,previous) {
   pending.answer=answer;
   pending.answerHash=digest(answer);
   pending.stage='result';
+  // A failed GitHub check must not erase a validated response. An explicit
+  // retry rechecks the account, task and lease before publishing this result.
   await persist();
+  requireThat(await store.verify()===ctx.login,'Account changed during provider turn');
   return deliver(ctx,snapshot);
 }
 
@@ -218,11 +256,12 @@ export async function runCycle(ctx,root,snapshot) {
       digest(verdict.artifacts)===digest(['checked:'+previous.id]),'Wrong feedback for the current proposal');
   }
   if(j.turns>=c.maxTurns)return save('held','turn_budget');
+  const previousReview=priorCorrection(c,j,task,cycle);
   const version=subject(snapshot);
   if(j.pending)requireThat(j.pending.subject===version && j.pending.stage==='prepared','Check the interrupted turn');
   else {
     j.pending={stage:'prepared',id:randomUUID(),subject:version,proposal:previous?.id};
     await persist();
   }
-  return modelTurn(ctx,snapshot,previous);
+  return modelTurn(ctx,snapshot,previous,previousReview);
 }

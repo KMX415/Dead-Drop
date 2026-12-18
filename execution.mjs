@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 import {mkdir} from 'node:fs/promises';
-import {acquireListener,writeJSON} from './listener-state.mjs';
+import {acquireListener,listenerOwner,writeJSON} from './listener-state.mjs';
 import {localRecord,saveNew} from './worker-state.mjs';
 import {validateWorker} from './config.mjs';
 import {validatePolicy,relativePath,within} from './coordination.mjs';
@@ -50,6 +50,26 @@ async function active(directory) {
   return {file,journal,stop:join(folder,pointer.id+'.stop')};
 }
 const binding = j=>digest([j.id,j.config,j.login,j.taskHash,j.sourceHash,j.confirm,j.initialRevision,j.initialAssignee]);
+export async function executionTarget(directory) {
+  const job=await active(directory);
+  if(!job)return;
+  const {journal}=job;
+  const saved=await localRecord(join(directory,'mailbox-worker.json'));
+  validateWorker(saved,journal.config.repo,journal.login);
+  validateJob(journal.config,saved);
+  return {binding:binding(journal),config:journal.config,login:journal.login};
+}
+
+// A monitor owns all steps between probes, separately from the per-step lock.
+async function checkMonitor(directory,monitorRun) {
+  const owner=await listenerOwner(join(root(directory),'monitor'));
+  if(monitorRun===undefined) {
+    requireThat(!owner?.running,'An execution monitor is running. Stop it before running another consumer.');
+  } else {
+    requireThat(owner?.running && owner.name===monitorRun && owner.pid===process.pid,
+      'Execution monitor ownership changed. Inspect the active listener.');
+  }
+}
 function view(j) {
   return {status:j.status,role:j.config.role,turns:j.turns,maxTurns:j.config.maxTurns,
     round:j.round,maxRounds:j.config.maxRounds,reason:j.reason,sha256:j.approvedHash,
@@ -93,6 +113,7 @@ export async function startExecution(config,confirm,options) {
     const existing=await active(directory);
     if(existing?.journal.id===id && existing.journal.confirm===confirm && digest(existing.journal.config)===digest(config))
       return executionStatus(directory,options.now());
+    await checkMonitor(directory);
     requireThat(!existing || terminal.has((await executionStatus(directory,options.now())).status),'Stop or finish the active job first');
     const plan=await inspectPlan(config,options);
     requireThat(plan.confirm===confirm,'Inspect and confirm this exact plan first');
@@ -105,6 +126,8 @@ export async function startExecution(config,confirm,options) {
     // pristine job can be made active. A spent turn must never be reset.
     if(prior)requireThat(digest(prior)===digest(journal),'Retain the previous execution budget and inspect its receipts');
     else await saveNew(file,journal);
+    // Recheck after the potentially slow remote plan inspection.
+    await checkMonitor(directory);
     await writeJSON(join(root(directory),'active.json'),{id,binding:binding(journal)});
     return view(journal);
   });
@@ -129,7 +152,10 @@ async function dispatch(ctx,initial) {
   requireThat(task.status==='ready' && task.createdBy===c.agentId &&
     (!task.assigneeId || (task.routing?.requestedBy===c.agentId && task.routing.trustedOnly &&
       task.history.at(-1)?.requestId===j.id+'-'+(task.revision-1))),'Assignment changed outside this delivery');
-  if(task.routing && now()<task.routing.acceptBy)return save('waiting','awaiting_acceptance');
+  if(task.routing && now()<task.routing.acceptBy) {
+    const waiting=await save('waiting','awaiting_acceptance');
+    return ctx.monitorRun ? {...waiting,checkAt:task.routing.acceptBy} : waiting;
+  }
   if(task.routing?.attempted.length>=c.maxAttempts)return save('held','delivery_budget');
   const revision=task.revision;
   // A builder can accept the exact previous delivery while a fallback route
@@ -181,6 +207,8 @@ async function advance(options,job) {
     return view(j);
   };
   const local=async()=>{
+    if(options.monitorRun!==undefined)await checkMonitor(directory,options.monitorRun);
+    await options.checkChannel?.();
     requireThat(!await localRecord(stop) && now()<Date.parse(c.expiresAt),'Execution stopped or expired');
     const saved=await localRecord(join(directory,'mailbox-worker.json'));
     const config=await localRecord(join(directory,'config.json'));
@@ -238,6 +266,7 @@ async function advance(options,job) {
 export async function executionStep(options) {
   requireThat(options.env.DEAD_DROP_TOOLS===undefined,'Restricted sessions cannot run execution');
   return exclusive(options.directory,async()=>{
+    await checkMonitor(options.directory,options.monitorRun);
     const job=await active(options.directory);
     requireThat(job,'Authorize an execution plan first');
     if(options.watch) {

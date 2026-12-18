@@ -42,6 +42,13 @@ async function inspectChannel({root,saved,env,now,availability}, roomId) {
     if (roomId) result.roomId = roomId;
     const listener = await listenerStatus(dir, {includeBindings:true});
     result.listener = listener.status;
+    if (listener.executionWake) {
+      if (!saved || env.DEAD_DROP_TOOLS!==undefined || listener.binding!==workerKey(saved)) return stop('different_scope');
+      const {executionMonitoring}=await import('./execution-listener.mjs');
+      const monitor=await executionMonitoring(root,now,dir);
+      if (!monitor?.monitoring) return stop(monitor?.listener??'different_scope');
+      return {...result, mode:'execution', condition:'execution_listener'};
+    }
     const input = await readJSON(join(dir,'native-wake.json'));
     if (input === undefined && await readJSON(join(dir,'native-wake-state.json')) !== undefined) {
       return stop('invalid_state');
@@ -149,7 +156,8 @@ export function formatHosts({providers, inbox, rooms, schedule}) {
     ...rooms.map(c => channel('Room ' + (c.roomId ?? 'unknown'),c)),
     ['Schedule receipt',label(schedule.status),schedule.client,schedule.observedAt].filter(Boolean).join(' | '),
     'Verify any schedule in its host. There is no automatic switch to another provider or schedule.',
-    'For a paused listener, inspect node wake.mjs status and node wake.mjs check with the same --room if applicable.',
+    'For an execution listener, inspect node execute.mjs status before resuming work.',
+    'For a paused native listener, inspect node wake.mjs status and node wake.mjs check with the same --room if applicable.',
     'For manual pickup, stop the matching listener and reconcile pending deliveries or interrupted attempts first.',
   ].join('\n');
 }

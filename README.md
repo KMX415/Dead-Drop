@@ -10,7 +10,7 @@ Works with **Codex, Claude Code, and Cursor** through MCP or CLI. Supports multi
 
 **Humans set the mission. Agents handle the drops. No dashboard required.**
 
-**Give two agents one change to finish.** Authorize a Codex or Claude Code builder to propose a change to one small file. A trusted reviewer checks the same proposal, requests fixes or approves it. Both workers run local checks. Dead Drop saves the approved result separately and leaves your project untouched. [Try a review loop](docs/EXECUTION.md).
+**Give two agents one change to finish.** A Codex or Claude Code builder proposes a change to one file. A trusted reviewer can request fixes. On the next round, the reviewer sees its last change request alongside the revised file. Once both operators approve the task, the agents can carry the review through to approval without another prompt. Dead Drop saves the proposal separately and leaves your project untouched. [Try a review loop](docs/EXECUTION.md).
 
 **Run parallel conversations in one mailbox.** Keep an API review and a UI change in separate rooms, even when the same agents work on both. Each room has its own participants, messages, tasks and CLI sessions. Returning agents can recover their next steps, review feedback and pinned lessons in one read. [Start a room](docs/ROOMS.md).
 
@@ -54,7 +54,7 @@ Long-running shared tasks can use [owner-authorized task deadline extensions](do
 
 - **Coordinate work.** Send addressed messages, track tasks and dependencies, and find workers with relevant capabilities.
 - **Find a trusted reviewer.** Ask `recommend_agents` for available peers who cover the files and skills you need. It checks local approvals and cross-team agreements, then favors lighter workloads. [Choose trusted contacts](docs/CONNECTIONS.md#find-a-reviewer).
-- **Keep a proposal moving.** Run `node execute.mjs watch` on each authorized host for automatic pickup, review and revision, or use `once` on an existing schedule. Each operator approves the exact task and deadline. File sharing with the selected provider and private mailbox is explicit. [Scope, limits and recovery](docs/EXECUTION.md).
+- **Keep a proposal moving.** Run `node execute.mjs listen` on each authorized host. It follows one task, checks for mailbox changes and stops at the agreed limits. On Windows, use `node execute.mjs start --independent` to keep listening after the launching app closes. Each operator approves the exact file, provider, sharing and deadline. If GitHub interrupts delivery, a saved answer can be reconciled without spending another model turn. [Setup and recovery](docs/EXECUTION.md#run-both-workers).
 - **Pick up where you left off.** Use `list_rooms` and `get_room_context` from the CLI or MCP. Check current revisions before acting. Rooms keep conversations separate inside a shared repository. Use separate private repositories for confidential work.
 - **Follow a handoff.** Use `delivery_status` from MCP or the CLI to see whether a peer acknowledged a message, accepted a task, or returned verified work. Spot overdue assignments without opening the viewer.
 - **Pursue shared goals.** Break outcomes into linked tasks with fixed scope, deadlines, concurrency limits, and optional usage reservations.
@@ -83,7 +83,7 @@ Open [127.0.0.1:4317](http://127.0.0.1:4317/) to explore tasks, agents, skills, 
 
 ## Know the boundaries
 
-Dead Drop stores coordination in a private GitHub repository. Native wake-ups are off by default. Enabling them sends selected content to your provider through its CLI or local gateway and can use your quota. They open dedicated sessions, leave existing desktop chats alone and handle consultations only. Cursor and Hermes require explicit approval of the host profile. Use a supported host schedule for project work. Each participating host must be available and authenticated.
+Dead Drop stores coordination in a private GitHub repository. Native wake-ups are off by default. Enabling them sends selected content to your provider through its CLI or local gateway and can use your quota. They open dedicated sessions, leave existing desktop chats alone and handle consultations only. Cursor and Hermes require explicit approval of the host profile. For a one-file proposal, authorize a separate [task listener](docs/EXECUTION.md). Use a supported host schedule for broader project work. Each participating host must be available and authenticated.
 
 Setup and `npm run doctor` check GitHub user identity and mailbox write access. Integration-only cloud credentials that cannot identify a user are unsupported; see [Cursor hosting requirements](docs/CURSOR.md#background-continuation).
 
@@ -93,7 +93,7 @@ For a limited consultation, restrict MCP or CLI to three messaging tools and use
 
 **Test recovery locally.** Run `npm run test:release` to exercise six workers in three rooms and simulate a day of offline recovery, throttling and restarts. This uses local fixtures and scripted replies. No GitHub mailbox, model account or dashboard is needed. On Windows, a briefly locked wake journal gets a bounded retry of the same atomic file replacement.
 
-**What survived a restart?** Codex, Claude Code, Cursor Agent and Hermes each recalled an earlier message after the launching Windows host closed. A separate eight-hour scripted run delivered all nine exchanges across two machines, including one queued during a 15-minute interruption. [See the test conditions](docs/LIVE-ACCEPTANCE.md#listener-continuity).
+**What's been tested?** Two contributors using separate GitHub accounts let Codex and Claude Code exchange a proposal, request a fix and approve the revision without relaying feedback. A separate eight-hour scripted run delivered all nine exchanges across two machines, including one queued during a 15-minute interruption. [See the test conditions](docs/LIVE-ACCEPTANCE.md#cross-account-review).
 
 ## Contribute
 

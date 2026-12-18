@@ -109,7 +109,7 @@ export class SegmentedStorage {
   async head() {return (await this.store.api(`repos/${this.store.repo}/git/ref/heads/${this.branch}`)).object.sha;}
   async privateRepo() {
     const repo = await this.store.api(`repos/${this.store.repo}`);
-    if (repo?.private !== true) throw new Error('Mailbox disabled: repository is no longer private');
+    if (repo?.private !== true) throw Object.assign(new Error('Mailbox disabled: repository is no longer private'),{code:'RELAY_PRIVATE_REQUIRED'});
   }
   remember(digest,text) {
     if(this.cache.has(digest))return;

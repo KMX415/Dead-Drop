@@ -98,6 +98,10 @@ export async function pendingExecutionAlert(directory,saved,at) {
 export async function executionTarget(directory) {
   const job=await active(directory);
   if(!job)return;
+  return checkedTarget(directory,job);
+}
+
+async function checkedTarget(directory,job) {
   const {journal}=job;
   const saved=await localRecord(join(directory,'mailbox-worker.json'));
   validateWorker(saved,journal.config.repo,journal.login);
@@ -154,12 +158,59 @@ export async function executionStatus(directory,at=Date.now(),{decision=false}={
     if(!saved || saved.repo!==config.repo || saved.agentId!==config.agentId || saved.login!==login)
       return {status:'different_scope'};
   } catch {return {status:'invalid_state'};}
+  const report=await reportAt(job,at);
+  return decision ? decisionDetails(report,job.journal) : report;
+}
+
+async function reportAt(job,at) {
   const report=view(job.journal);
   if(!terminal.has(report.status) || canResolve(job.journal) || canReconcile(job.journal)) {
     if(await localRecord(job.stop))return {...report,status:'stopped',reason:'operator_stop'};
     if(at>=Date.parse(job.journal.config.expiresAt))Object.assign(report,{status:'expired',reason:'deadline'});
   }
-  return decision ? decisionDetails(report,job.journal) : report;
+  return report;
+}
+
+// Internal comparison keys are local to a scan. The CLI publishes only the
+// allowlisted fields in row, never a journal, model text, or opaque hashes.
+export async function executionObservation(directory,at) {
+  const job=await active(directory);
+  if(!job)return;
+  const {config:c}=await checkedTarget(directory,job);
+  const j=job.journal;
+  requireThat(j.id===digest([c.repo,c.agentId,c.roomId,c.taskId]),'Invalid job identity');
+  const {role,status,reason,turns,maxTurns}=await reportAt(job,at);
+  const row={role,status,reason,expiresAt:c.expiresAt,
+    ...(role!=='dispatcher' && {provider:c.provider,remainingTurns:maxTurns-turns})};
+  // The saved reason may date from before a provider turn. A pending
+  // result can also mean the publish succeeded but its receipt was lost.
+  if(j.pending!==undefined) {
+    const phases={prepared:'turn_prepared',dispatched:'turn_dispatched',result:'result_recorded'};
+    requireThat(role!=='dispatcher' && typeof j.pending?.stage==='string' &&
+      Object.hasOwn(phases,j.pending.stage),'Invalid pending turn');
+    if(!terminal.has(status)) {
+      row.status='progress';
+      row.reason=phases[j.pending.stage];
+    }
+  }
+  // Never associate two jobs by filename, model, owner or task ID alone.
+  // A reviewer authorized before assignment may have no known builder.
+  const builder=role==='builder'?c.agentId:j.initialAssignee;
+  const reviewer=role==='builder'?j.reviewerId:c.agentId;
+  let pair;
+  if(role!=='dispatcher' && typeof builder==='string' && typeof reviewer==='string' &&
+      (j.round===0 ? j.cycleId===undefined :
+        typeof j.cycleId==='string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(j.cycleId)) &&
+      [j.taskHash,j.sourceHash].every(h=>typeof h==='string' && /^[0-9a-f]{64}$/.test(h))) {
+    const {syntax,contains,excludes,jsonEquals}=c.checks;
+    // The builder records its submitted round, while a reviewer records
+    // the last round it finished. A first hold has no local cycle ID yet.
+    const round=role==='builder'?j.round:j.round+1;
+    pair=digest(['dd-local-review-v1',c.repo,c.roomId,c.taskId,builder,reviewer,c.path,c.base,
+      j.taskHash,j.sourceHash,syntax,contains,excludes,jsonEquals?.map(({key,value})=>[key,value]),
+      round,round>1?j.cycleId:null]);
+  }
+  return {row,pair,revision:digest([j,status,reason])};
 }
 export async function stopExecution(directory) {
   const job=await active(directory);

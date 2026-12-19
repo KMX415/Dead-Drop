@@ -29,7 +29,7 @@ const reasons = {
   held: ['provider_requested_decision','validation_budget','review_budget','invalid_submission','review_cancelled',
     'review_exhausted','task_unavailable','unexpected_review_phase','turn_budget','delivery_budget',
     'unknown_provider_outcome','operator_review_required','invalid_provider_input',
-    'question_budget','repeated_question','consultation_conflict','no_supporting_excerpt'],
+    'question_budget','repeated_question','consultation_conflict','no_supporting_excerpt','evidence_timeout'],
   expired: ['deadline'],
   stopped: ['operator_stop'],
 };
@@ -38,6 +38,13 @@ function validateProgress(j) {
   const routing=c.role==='dispatcher';
   if(c.investigation) {
     const peers=j.investigation?.peers;
+    const routes=j.investigation?.routes;
+    if(routes!==undefined || c.investigation.timeoutMinutes!==undefined) {
+      requireThat(Number.isInteger(c.investigation.timeoutMinutes) && Array.isArray(routes) &&
+        routes.length===peers?.length && routes.every((r,i)=>r.peerId===peers[i] &&
+          typeof r.path==='string' && [c.investigation.path,c.investigation.fallbackPath].includes(r.path) &&
+          /^[0-9a-f]{64}$/.test(r.sourceHash)),'Check the approved evidence routes');
+    }
     requireThat(c.role==='reviewer' && !j.decisionReceipt && !j.resolution &&
       Array.isArray(peers) && peers.length>=1 && peers.length<=3 && new Set(peers).size===peers.length &&
       /^[0-9a-f]{64}$/.test(j.investigation.sourceHash) &&
@@ -143,7 +150,7 @@ function view(j) {
 // Keep the ordinary status, listener logs and mailbox receipts free of this text.
 function decisionDetails(report,j) {
   const reviewerHold=j.config.role==='reviewer' && report.status==='held' &&
-    ['provider_requested_decision','question_budget','consultation_conflict','no_supporting_excerpt'].includes(report.reason);
+    ['provider_requested_decision','question_budget','consultation_conflict','no_supporting_excerpt','evidence_timeout'].includes(report.reason);
   if(!reviewerHold && (!j.config.consultation || !['held','expired'].includes(report.status)))return report;
   const next=reviewerHold?'The reviewer stopped without a verdict. Inspect the proposal and its acceptance criteria. You cannot resume this review with a builder answer.':
     report.status==='expired'?'Review the deadline and any unanswered question. No further turns are authorized.':
@@ -365,7 +372,7 @@ function executionContext(options,job) {
   };
   // The reference is an immutable Git blob. Cache it for this step only,
   // never in the journal or mailbox. Always recheck grants on retries.
-  let reference;
+  const references=new Map();
   const guard=async (rootState,{committed=false}={})=>{
     const currentPolicy=await local();
     const {state,task,cycle}=scoped(rootState,c,login);
@@ -376,12 +383,33 @@ function executionContext(options,job) {
     const peerId=reviewer?task.assigneeId:j.reviewerId;
     const {reviewerId}=authorizeExecution({state,actorId:c.agentId,login,task,policy:currentPolicy,
       book,now:now(),role:c.role,path:c.path,peerId,consultantId:c.consultation?.peerId});
-    let expertId,evidenceStatus;
+    let expertId,evidenceStatus,nextExpert,trail,conversation;
     if(questionScope(c)) {
       if(reviewer)requireThat(task.assigneeId===j.initialAssignee,'Evidence requires the original builder');
       const scope={state,actorId:c.agentId,login,repo:c.repo,peerId:questionScope(c,j).peerId,
         path:c.path,book,now:now(),task};
-      if(c.investigation) {
+      conversation=readConsultation(j,{state,task,cycle},now(),{committed});
+      trail=conversation.trail;
+      let sourcePath=c.investigation?.path,sourceHash=j.investigation?.sourceHash;
+      if(j.investigation?.routes) {
+        const routes=j.investigation.routes;
+        const eligible=(r,addressed=false)=>eligibleExperts(scope,
+          {path:r.path,capability:c.investigation.capability},currentPolicy,[r.peerId],{addressed}).length>0;
+        const chosen=trail?.current.to??scope.peerId;
+        const index=chosen ? routes.findIndex(r=>r.peerId===chosen) : routes.findIndex(r=>eligible(r));
+        const route=routes[index];
+        if(chosen || j.pending)requireThat(route && eligible(route,!!trail),'Source expert no longer authorized');
+        if(route) {
+          expertId=route.peerId;
+          sourcePath=route.path;
+          sourceHash=route.sourceHash;
+        }
+        if(trail && !trail.expired && !j.questions[0].answer) {
+          const next=routes.findIndex((r,i)=>i>index && eligible(r));
+          if(next!==-1)nextExpert=next;
+        }
+        if(trail?.expired)evidenceStatus='timed_out';
+      } else if(c.investigation) {
         const peers=eligibleExperts(scope,c.investigation,currentPolicy,j.investigation.peers,
           {addressed:!!j.questions?.length});
         expertId=scope.peerId??peers[0];
@@ -390,11 +418,11 @@ function executionContext(options,job) {
         const authorize=reviewer ? authorizeEvidencePeer : authorizeConsultation;
         authorize(scope);
       }
-      const conversation=readConsultation(j,{state,task,cycle},now(),{committed});
       if(c.investigation && conversation.exchanges?.length) {
         try {
-          reference??=await readEvidence({project:c.project,base:c.base,path:c.investigation.path});
-          requireThat(reference.sha256===j.investigation.sourceHash,'Evidence source changed');
+          if(!references.has(sourcePath))references.set(sourcePath,await readEvidence({project:c.project,base:c.base,path:sourcePath}));
+          const reference=references.get(sourcePath);
+          requireThat(reference.sha256===sourceHash,'Evidence source changed');
           evidenceStatus=evidenceOutcome(conversation.exchanges[0].answer,reference);
         } catch {
           throw Object.assign(new Error('Cannot verify the evidence against the approved source'),{code:'CONSULTATION_CONFLICT'});
@@ -412,7 +440,7 @@ function executionContext(options,job) {
       requireThat(grant?.wake && grant.kinds.includes('revise_submission') &&
         grant.paths.some(p=>within(relativePath(c.path),p)),'Revision requires a revise_submission wake grant');
     }
-    return {state,task,cycle,reviewerId,expertId,evidenceStatus};
+    return {state,task,cycle,reviewerId,expertId,evidenceStatus,nextExpert,trail,conversation};
   };
   return {...options,journal:j,config:c,login,guard,local,contacts,policy,persist,save,
     spent:join(root(directory),j.id+'.decision-spent.json'),

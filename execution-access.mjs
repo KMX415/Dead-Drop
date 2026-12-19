@@ -91,9 +91,8 @@ export function authorizeEvidencePeer(scope) {
   authorizeQuestion(scope,'reviewer');
 }
 
-// Only local, explicitly trusted question contacts can enter the preview.
-// Recheck the approved list at dispatch. Once addressed, a question stays
-// with its original recipient even if another expert comes online.
+// Check each reference separately. Trust for one path cannot authorize a
+// second path, even when the same expert advertises both.
 export function eligibleExperts(scope,investigation,policy,approved,{addressed=false}={}) {
   const {state,actorId,login,task,book,now}=scope;
   const source=relativePath(investigation.path);

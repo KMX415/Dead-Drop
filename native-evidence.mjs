@@ -1,7 +1,9 @@
+import { isDeepStrictEqual as same } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { eligibility, relativePath, within } from './coordination.mjs';
 import { agreementsCover, checkDirectoryScope, directoryQuery } from './directory.mjs';
 import { digest, requireThat, scoped, taskDigest } from './execution-plan.mjs';
-import { fingerprint } from './execution-consult.mjs';
+import { fingerprint, matchesOffer, offerTrail } from './evidence-routing.mjs';
 import { intactReviewRun } from './execution-store.mjs';
 import { evidenceRequestId, isEvidenceRequest, readEvidence } from './evidence-source.mjs';
 
@@ -45,7 +47,16 @@ export async function bindEvidence(config,state,book,policy,now) {
 
 // Never let an ordinary native session answer a reserved citation request,
 // or let an unrelated question consume the one approved source lookup.
-export function acceptsMessage(evidence, message) {
+export function acceptsMessage(evidence, message, now=Date.now(), pickupId) {
+  if (message?.evidenceClosed !== undefined) return false;
+  if (message?.evidenceOffer !== undefined) {
+    if (!matchesOffer(evidence,message)) return false;
+    // Cheap filter only. Authenticate the entire offer chain before pickup.
+    const {deadline,timeoutMinutes} = message.evidenceOffer;
+    return now < deadline && (pickupId ? message.evidencePickup?.id === pickupId :
+      message.evidencePickup === undefined && now < message.createdAt + timeoutMinutes * 60000);
+  }
+  if (message?.evidencePickup !== undefined) return false;
   const id = message?.requestId;
   return evidence ? isEvidenceRequest(id) &&
     id === evidenceRequestId(id.slice(0,36),evidence.taskId,evidence.base,evidence.path,evidence.sourceHash)
@@ -72,7 +83,7 @@ export function checkEvidence(config,state,book,policy,now,turn) {
   const q = state.messages.find(m => m.id === turn.id);
   requireThat(uuid(q?.id) && q.from === reviewer && q.to === config.agentId &&
     q.kind === 'question' && q.owner === state.agents[reviewer].owner && q.depth === 0 && q.replyTo === null &&
-    acceptsMessage(config.evidence,q) && Number.isSafeInteger(q.sequence) && q.sequence > 0 &&
+    acceptsMessage(config.evidence,q,now,turn.evidence?.pickup?.id) && Number.isSafeInteger(q.sequence) && q.sequence > 0 &&
     Number.isSafeInteger(q.createdAt) && q.createdAt >= Date.parse(config.startsAt) && q.createdAt <= now &&
     state.messages.filter(m => m.id === q.id || m.sequence === q.sequence ||
       (m.from === reviewer && m.requestId === q.requestId)).length === 1,
@@ -81,22 +92,99 @@ export function checkEvidence(config,state,book,policy,now,turn) {
   const subject = digest([task,cycle]);
   const matches = runs.filter(r => r.evidence?.[0] === subject);
   const [ask] = matches;
+  // The reviewer's one model turn authorized the original question. Each
+  // replacement still has to prove its exact link to that first receipt.
+  const trail = q.evidenceOffer && offerTrail(state,q,now);
+  const root = trail?.root ?? q;
   const hash = fingerprint(q);
+  if (trail) {
+    const capabilities = state.agents[config.agentId].profile.capabilities;
+    requireThat(Array.isArray(capabilities) && capabilities.includes(q.evidenceOffer.capability),
+      'The expert no longer reports the required evidence capability.');
+    requireThat(trail.current.id === q.id && !trail.expired && now < trail.deadline &&
+      same(q.evidencePickup,turn.evidence?.pickup) && (q.evidencePickup || now < trail.pickupBy),
+    'The evidence offer expired, moved or belongs to another pickup.');
+  }
   requireThat(matches.length === 1 && ask.status === 'completed' && ask.summary === 'Question sent to approved peer' &&
-    ask.requestId === q.requestId.slice(0,36) && ask.startedAt <= q.createdAt && q.createdAt <= ask.finishedAt &&
-    ask.evidence.length === 1 && ask.resultEvidence?.length === 2 && ask.resultEvidence[1] === hash &&
+    ask.requestId === root.requestId.slice(0,36) && ask.startedAt <= root.createdAt && root.createdAt <= ask.finishedAt &&
+    ask.evidence.length === 1 && ask.resultEvidence?.length === 2 && ask.resultEvidence[1] === fingerprint(root) &&
     ask.resultEvidence[0] === digest({action:'ask',summary:q.body}) &&
     intactReviewRun(ask,runs,state.archivedWorkerRuns??[],latest.createdAt,now),
   'Check the reviewer’s completed evidence request receipt.');
-  const binding = digest([subject,hash,ask]);
-  requireThat(!turn.evidence || (turn.evidence.binding === binding && turn.evidence.question === hash),
-    'The pending evidence request changed.');
-  return {binding,question:hash};
+  const record = {binding:digest([subject,hash,ask]), question:hash};
+  if (trail) {
+    record.deadline = trail.deadline;
+    record.pickupBy = trail.pickupBy;
+    if (q.evidencePickup) record.pickup = q.evidencePickup;
+  }
+  requireThat(!turn.evidence || same(turn.evidence,record),'The pending evidence request changed.');
+  return record;
+}
+
+// A reviewer can retire only an unanswered, unclaimed offer. Compete for
+// the same mailbox revision before incurring provider usage. A competing
+// process with the same worker ID must never inherit this launch's pickup.
+export async function reserveEvidence(store,turn,agentId,now,guard) {
+  const id = randomUUID();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const {state,sha} = await store.read();
+    const q = state.messages.find(m => m.id === turn.id);
+    requireThat(q,'The original evidence question is missing.');
+    if (q.evidenceClosed !== undefined || q.evidencePickup !== undefined || now() >= turn.evidence.pickupBy) return false;
+    const pickup = {id,by:agentId,at:now()};
+    if (pickup.at >= turn.evidence.pickupBy) return false;
+    q.evidencePickup = {...pickup};
+    const reserved = {...turn,evidence:{...turn.evidence,pickup}};
+    const beforeWrite = async () => {
+      await guard(state,reserved);
+      requireThat(now() < turn.evidence.pickupBy,'The evidence pickup window closed.');
+    };
+    let failure, written;
+    try {
+      await beforeWrite();
+      written = await store.write(state,sha,{beforeWrite});
+    }
+    catch (error) { failure = error; }
+    // The write response may have been lost. Only a fresh read of our
+    // precise reservation permits dispatch, even after a successful write.
+    let observed = await store.read();
+    // GitHub may briefly serve the exact pre-write revision. Retry only
+    // that stale read, never the write or a read pinned to the returned
+    // commit (which could hide a subsequent revocation or task change).
+    const previous = sha?.head ?? sha;
+    for (const delay of [200,400,800]) {
+      if (!(written?.head || failure?.uncertain) || previous == null ||
+          (observed.sha?.head ?? observed.sha) !== previous || now() >= turn.evidence.deadline) break;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+      observed = await store.read();
+    }
+    const latest = observed.state;
+    const original = latest.messages.find(m => m.id === turn.id);
+    if (same(original?.evidencePickup,pickup)) {
+      await guard(latest,reserved);
+      turn.evidence = reserved.evidence;
+      return true;
+    }
+    if (original?.evidenceClosed !== undefined || original?.evidencePickup !== undefined ||
+        now() >= turn.evidence.pickupBy) return false;
+    if (![409,422].includes(failure?.status) || attempt===4)
+      throw failure ?? new Error('Could not verify the committed evidence pickup.');
+  }
 }
 
 // A reviewer may already have advanced the task after an uncertain send.
 // Reconcile the committed pair only, without another model call or write.
 export function checkSentEvidence(config,turn,state,q,a) {
+  if (turn.evidence.pickup || q?.evidenceOffer !== undefined) {
+    // A refusal may already have triggered a new attempt. Reconcile only
+    // this delivery, including its original pickup, without republishing.
+    requireThat(matchesOffer(config.evidence,q) && turn.evidence.pickup &&
+      same(q.evidencePickup,turn.evidence.pickup) && q.evidencePickup.by === config.agentId && uuid(q.evidencePickup.id) &&
+      Number.isSafeInteger(q.evidencePickup.at) && q.evidencePickup.at >= q.createdAt &&
+      q.evidencePickup.at < turn.evidence.pickupBy && q.evidenceOffer.deadline === turn.evidence.deadline &&
+      a?.createdAt >= q.evidencePickup.at && a.createdAt < turn.evidence.deadline,
+    'The committed evidence pickup changed.');
+  }
   requireThat(q && fingerprint(q) === turn.evidence.question && q.acknowledgedBy.length === 1 &&
     q.acknowledgedBy[0] === config.agentId && uuid(a?.id) && a.owner === config.agentId.split('/')[0] && a.depth === 1 &&
     Number.isSafeInteger(a.createdAt) && a.createdAt >= q.createdAt && Number.isSafeInteger(a.sequence) &&

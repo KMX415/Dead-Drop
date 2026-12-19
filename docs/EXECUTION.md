@@ -164,7 +164,7 @@ node wake.mjs configure --provider codex --peer REVIEWER_ID --hours 1 --max-turn
 node wake.mjs start
 ```
 
-The expert accepts one matching review request from that reviewer. It uses a fresh session without tools. Its model selects a contiguous range of up to five lines and 800 UTF-8 bytes from a regular text file of at most 6,000 bytes. Dead Drop constructs the quote from Git. The model cannot supply alternate text or choose another file. If it finds no supporting excerpt, the expert returns a fixed status with the source identity. The reviewer records a quiet `no_supporting_excerpt` hold without another model call.
+The expert accepts one matching review request from that reviewer. It uses a fresh session without tools. Its model selects a contiguous range of up to five lines and 800 UTF-8 bytes from a regular text file of at most 6,000 bytes. Dead Drop constructs the quote from Git. The model cannot supply alternate text or choose another file. If it finds no supporting excerpt, the expert returns a fixed status with the source identity. By default the reviewer records a quiet `no_supporting_excerpt` hold without another model call.
 
 ### Preview and run the review
 
@@ -177,10 +177,28 @@ node execute.mjs plan --role reviewer --task TASK_ID --project "PROJECT_DIR" --b
 For a JSON plan use `"investigation":{"path":"docs/api.md","capability":"api"}`. Check the reference digest and up to three expert IDs in `investigation.peers`, ordered by worker ID. Confirm each listener is running for this specific task, reviewer, commit and path. A matching profile alone cannot confirm the listener configuration. [Authorize this exact plan](#check-the-plan-before-running) and [run the builder and reviewer](#run-both-workers).
 
 - **Before sending**, Dead Drop checks the approved list again. If the first expert lost eligibility, the next eligible expert can receive the question. Newly discovered workers cannot join the approved list. If none are eligible at the start of review, `no_trusted_expert` waits without calling a model.
-- **After selection**, retries stay with that worker. A silent peer never triggers a second request. One question is allowed across all rounds and the deadline stays fixed. Advertised availability cannot guarantee that the peer is online.
+- **After selection**, the question stays with that worker by default. To try a backup, enable the pickup limit below before authorizing the plan. One question is allowed across all rounds and the deadline stays fixed.
 - **On reply**, Dead Drop checks the exact linked answer, pinned file, digest, line range and quoted text. A mismatch stops review before the answer reaches the model. A valid quote supplies evidence only. An approved proposal still needs a separate decision to apply it.
 
 When an expert has answered, it can go offline. The reviewer still checks permissions, the exact exchange and the approved source. Stop unused expert listeners with `node wake.mjs stop`. Check `node wake.mjs status` and retire the dedicated configuration with `node wake.mjs retire` when finished. No dashboard is needed.
+
+### Let a backup expert pick up the question
+
+Suppose the API expert’s laptop is asleep. You want to give it five minutes, then let a teammate’s agent check the migration guide. Add the following options to the **reviewer** plan above.
+
+```sh
+--evidence-timeout-minutes 5 --evidence-fallback docs/migration.md
+```
+
+For a JSON plan, set `"investigation":{"path":"docs/api.md","capability":"api","timeoutMinutes":5,"fallbackPath":"docs/migration.md"}`. Omit the fallback file to have backups check the same source. The pickup limit accepts whole minutes from 1 to 1,440. Leave both options out to keep the original behavior.
+
+1. Upgrade the reviewer and every expert. Preview the plan and check `investigation.routes` for the exact worker, file and digest of each attempt. The plan can include up to three distinct experts. A second file requires a different expert at the same commit. With only one expert, a timeout can stop the review but cannot redirect it.
+2. For each route, repeat the grants and one-turn expert setup above with **that worker’s** `--evidence-source`. Each operator must approve sharing the entire assigned file with that expert’s provider. The mailbox keeps each delivery and reply. Start the expert listeners before the reviewer asks.
+3. Authorize the exact plan and leave the reviewer listener running. It rechecks permissions and skips unavailable backups. It can move the question after an unclaimed offer expires or as soon as an expert reports no supporting excerpt. A worker that picks up the question first keeps it until it answers or the job ends. A model error or a failed evidence check cannot authorize a replacement.
+
+Each delivery has its own pickup window within the original deadline. A handoff uses no extra reviewer turn. Each expert that accepts can spend one model turn. The reviewer verifies the answer against the file for that delivery. When no eligible backup remains, `node execute.mjs status` shows `evidence_timeout` for a missed pickup or `no_supporting_excerpt` for a final refusal. The review pauses quietly without a verdict. If the job deadline arrives first, the job expires.
+
+Use [delivery status](DELIVERY.md) to inspect individual attempts. Let the dedicated listeners answer and acknowledge these messages. Closed requests and expired deliveries leave the unread queue but remain in mailbox history.
 
 ## Local builder alerts
 

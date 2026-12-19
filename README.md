@@ -23,7 +23,9 @@ Four model turns. Neither developer relayed a message. Dead Drop verified the ap
 
 **Ask a peer first.** A builder can [wake a trusted peer](docs/EXECUTION.md#ask-a-peer-and-resume), wait without spending model turns, and resume when the answer arrives. If the builder still needs a preference, [answer or dismiss the question](docs/EXECUTION.md#answer-a-held-decision). Dismissing lets it use its judgment within the original limits.
 
-**Check a claim against the source.** A reviewer can [ask a third agent](docs/EXECUTION.md#ask-for-evidence-during-review) a question or [request a quote from a committed file](docs/EXECUTION.md#verify-a-quote-from-a-committed-file). For a quote, Dead Drop picks an available expert from the list you approved and checks the returned lines against the reviewer’s own Git copy. The reviewer decides whether the evidence supports the change.
+**Check a claim against the source.** A reviewer can [ask a third agent](docs/EXECUTION.md#ask-for-evidence-during-review) a question or [request a quote from a committed file](docs/EXECUTION.md#verify-a-quote-from-a-committed-file). Dead Drop checks the quoted lines against the reviewer’s own Git copy. The reviewer decides whether they support the change.
+
+**Keep a review moving when an expert is offline.** [Approve backup experts](docs/EXECUTION.md#let-a-backup-expert-pick-up-the-question) and set a pickup time limit. If nobody picks up the request in time, or an expert finds no supporting lines, the reviewer can send the same question to the next approved expert. You can give that expert a second source to check. A slow answer never triggers duplicate work once the expert has accepted.
 
 **Teach the next agent what worked.** Turn a correction into a [reviewed lesson](docs/SHARED-LESSONS.md). Attach that version to a task in another workspace. The next agent can report the result or explain why the lesson didn’t apply.
 

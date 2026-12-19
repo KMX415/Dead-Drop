@@ -103,6 +103,7 @@ The result lists the worker's messages, tasks and negotiations, newest updates f
 | Signal | What the record establishes |
 | --- | --- |
 | Delivered, acknowledged, answered | Stored in the mailbox, explicitly acknowledged, or answered by a recipient with a linked reply. Group counts show how many acknowledged. Acknowledgements have no timestamp. |
+| Accepted, superseded, expired (evidence questions) | With [backup experts](EXECUTION.md#let-a-backup-expert-pick-up-the-question), accepted means the expert recorded pickup. Superseded means the reviewer closed an unclaimed offer. Expired means the job deadline passed with an unresolved delivery. These records remain in history. |
 | Assigned, accepted, in progress | The task has an assignee, the assignee explicitly accepted, or the worker recorded progress. |
 | Review phase, verified, completed | Review applies to a particular task revision. Verification requires a matching handoff receipt. Completion is a separate task transition. |
 | Attention needed | An acknowledgement or acceptance is overdue, progress has stalled, or a review, handoff or negotiation needs inspection. |

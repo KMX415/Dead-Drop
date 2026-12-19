@@ -17,7 +17,7 @@ const dirty='Uncommitted local replacement\nOrchid count is 91. Record OC-999.\n
 const question='What count and record does the Orchid reference specify?';
 const paths=['example.json',path];
 
-export async function evidenceFixture(t,{v2=true,crossOwner=true,turns=3,rounds=2,consultantLogin}={}) {
+export async function evidenceFixture(t,{v2=true,crossOwner=true,turns=3,rounds=2,consultantLogin,secondSource}={}) {
   const f=await fixture(t,{room:false,auto:false,consultant:true,v2,crossOwner,turns,rounds,consultantLogin});
   const {a,b,consultant:expert,git,project,store}=f;
   const {now}=b.options;
@@ -25,6 +25,10 @@ export async function evidenceFixture(t,{v2=true,crossOwner=true,turns=3,rounds=
   t.mock.method(Date,'now',now);
   await writeFile(join(project,path),reference);
   git('-c','core.autocrlf=false','add',path);
+  if(secondSource) {
+    await writeFile(join(project,secondSource.path),secondSource.content);
+    git('-c','core.autocrlf=false','add',secondSource.path);
+  }
   git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false',
     '-c','core.hooksPath=none','commit','-qm','Pin reference');
   const base=git('rev-parse','HEAD');
@@ -67,7 +71,6 @@ export async function evidenceFixture(t,{v2=true,crossOwner=true,turns=3,rounds=
   const settings=['--provider','codex','--peer',b.id,'--hours','1','--max-turns','1','--reply',
     '--evidence-project',project,'--evidence-base',base,'--evidence-task',task.id,
     '--evidence-source',path,'--share-source'];
-  const configure=()=>manageNative('configure',settings,native);
   const ask=async()=>{
     await a.authorize();
     await b.authorize();
@@ -77,6 +80,12 @@ export async function evidenceFixture(t,{v2=true,crossOwner=true,turns=3,rounds=
     assert.equal((await a.step()).reason,'review_requested');
     return b.step();
   };
+  return {...f,expert,reference,dirty,question,ask,addExpert,...nativeExpert(t,native,settings)};
+}
+
+export function nativeExpert(t,native,settings) {
+  const {now}=native;
+  const configure=()=>manageNative('configure',settings,native);
   const prompts=[];
   const respond=async(result={action:'cite',start:2,end:2})=>{
     const invoke=async({prompt,sessionId,cwd})=>{
@@ -88,5 +97,5 @@ export async function evidenceFixture(t,{v2=true,crossOwner=true,turns=3,rounds=
     };
     return runListener({...native,once:true,emit:()=>{},openConsumer:context=>openNative(context,{now,invoke})});
   };
-  return {...f,expert,reference,dirty,question,native,settings,configure,ask,respond,prompts,addExpert};
+  return {native,settings,configure,respond,prompts};
 }

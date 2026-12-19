@@ -85,6 +85,8 @@ For a new reviewer plan, offer [one evidence question](EXECUTION.md#ask-for-evid
 
 If the fact is in a committed file, offer a [verified quote](EXECUTION.md#verify-a-quote-from-a-committed-file) instead. Confirm the task, exact commit, reference file, provider disclosure and eligible experts. The operator of each expert must approve sharing that file. Check that the chosen experts have started their one-use listeners before the reviewer starts. Never treat advertised availability as proof that a listener is running.
 
+For [optional backup experts](EXECUTION.md#let-a-backup-expert-pick-up-the-question), confirm the pickup limit and each worker’s assigned file in the plan. Keep one listener per expert. Let the reviewer handle redelivery. Never send an extra copy or take over a question that another expert has picked up.
+
 For unattended work, offer [local builder alerts](EXECUTION.md#local-builder-alerts). Enable desktop delivery only at the operator's request. Read `node execute.mjs alerts` for the current event. Acknowledge the exact ID only after delivery through an authorized channel. An acknowledgement never supplies an answer or restarts work.
 
 When checking progress, run `node decision-inbox.mjs brief --json` in the operator’s [chosen inbox checkout](EXECUTION.md#find-a-missed-decision). Check `blockers` and `unavailable` alongside `decisions`, including seen questions. If a pending builder has a `waitingOn` label, inspect that reviewer’s local hold first. Treat an unconfirmed dispatch or result as uncertain. Verify the original listener and receipts before any retry.

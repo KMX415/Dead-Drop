@@ -1,12 +1,14 @@
 import {digest} from './execution-plan.mjs';
 import {consultationText} from './execution-model.mjs';
 import {evidenceRequestId} from './evidence-source.mjs';
+import {fingerprint,firstOffer,offerKey,reviewerTrail} from './evidence-routing.mjs';
+export {fingerprint};
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const conflict = () => { throw Object.assign(new Error('Check the original consultation and its linked answer.'),{code:'CONSULTATION_CONFLICT'}); };
 const check = ok => { if (!ok) conflict(); };
 const normalized = text => text.trim().replace(/\s+/g,' ').toLowerCase();
-const questionKey = (j,pending) => j.investigation
+const questionKey = (j,pending) => j.investigation?.routes ? offerKey(j,pending) : j.investigation
   ? evidenceRequestId(pending.id,j.config.taskId,j.config.base,j.config.investigation.path,j.investigation.sourceHash)
   : pending.id+'-question';
 
@@ -15,11 +17,6 @@ const questionKey = (j,pending) => j.investigation
 export function questionScope(config,j) {
   if(config.investigation)return {peerId:j?.questions?.[0]?.peerId??j?.pending?.expertId,maxQuestions:1};
   return config.evidencePeer ? {peerId:config.evidencePeer,maxQuestions:1} : config.consultation;
-}
-
-// A recipient can acknowledge a message later. Pin all other delivery fields.
-export function fingerprint(m) {
-  return digest([m.id,m.sequence,m.createdAt,m.from,m.owner,m.to,m.kind,m.depth,m.replyTo,m.requestId,m.body]);
 }
 
 function validate(messages,m,from,to,kind,parent,now) {
@@ -53,6 +50,14 @@ export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) 
     if(entry.answer) {
       check(Number.isInteger(entry.round) && entry.round>0 && entry.round<=j.round &&
         entry.cycleId===j.cycleId && cycle?.id===j.cycleId && !j.pending?.consultation);
+      if(j.investigation?.routes) {
+        const root=state.messages.find(m=>m.from===agentId && m.requestId===entry.requestId);
+        check(root && fingerprint(root)===entry.question);
+        const trail=reviewerTrail(j,state,root,now);
+        check(trail.answer?.acknowledgedBy?.length===1 && trail.answer.acknowledgedBy[0]===agentId &&
+          digest([trail.proof,null])===entry.answer);
+        return {exchanges:[],trail};
+      }
       return {exchanges:[]};
     }
     check(entry.round===j.round+1 && cycle?.id===entry.cycleId);
@@ -60,7 +65,7 @@ export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) 
   const {messages}=state;
   let lastAnswer, consume;
   for (const [index,record] of trail.entries()) {
-    const question=messages.find(m=>m.from===agentId && m.requestId===record.requestId);
+    let question=messages.find(m=>m.from===agentId && m.requestId===record.requestId);
     validate(messages,question,agentId,peerId,'question',lastAnswer,now);
     check(fingerprint(question)===record.question);
     if (!record.answer) {
@@ -70,6 +75,27 @@ export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) 
       check(index===trail.length-1 && (advanced ? record.subject===j.pending.subject :
         (evidencePeer ? cycle?.phase==='awaiting_review' : !cycle) && record.subject===digest([task,cycle])));
       if(evidencePeer && j.pending)check(record.proposal===j.pending.proposal);
+    }
+    if(j.investigation?.routes) {
+      const trail=reviewerTrail(j,state,question,now);
+      question=trail.current;
+      const answer=trail.answer;
+      // Keep one logical exchange even when delivery moves. The last
+      // question commits to every earlier delivery and its resolution.
+      if(!answer && !trail.expired) {
+        check(!j.pending && !committed);
+        return {waiting:true,trail,checkAt:question.evidencePickup ? undefined : trail.pickupBy};
+      }
+      if(answer) {
+        validate(messages,answer,question.to,agentId,'answer',question,j.pending ? now : now+30000);
+        check(Boolean(answer.acknowledgedBy.length)===committed);
+        if(answer.createdAt>now)return {waiting:true,trail,checkAt:answer.createdAt};
+        exchanges.push({question:question.body,answer:answer.body});
+      }
+      const answerHash=digest([trail.proof,question.evidenceClosed??null]);
+      const binding=digest([[record.question,answerHash]]);
+      if(j.pending)check(j.pending.consultation===binding);
+      return {trail,binding,consume:committed?undefined:answer?.id,exchanges,lastAnswer:answer,answerHash};
     }
     const key='wake-reply-'+question.id;
     const matches=messages.filter(m=>m.replyTo===question.id || (m.from===peerId && m.requestId===key));
@@ -130,8 +156,9 @@ export async function stageConsultation(j,scope,box,now) {
   const {agentId,role}=j.config;
   const consultation=questionScope(j.config,j);
   const {pending}=j;
-  const {consume,answerHash,lastAnswer,exchanges}=readConsultation(j,scope,now);
-  if (consume) await box.acknowledge({agent_id:agentId,message_id:consume});
+  const {consume,answerHash,lastAnswer,exchanges,trail}=readConsultation(j,scope,now);
+  if (consume) await box.acknowledge({agent_id:agentId,message_id:consume},
+    trail ? {evidenceQuestionId:trail.current.id} : undefined);
   if(role==='reviewer' && pending.answer.action==='hold')return answerHash;
   if (pending.answer.action!=='ask') return;
   const body=pending.answer.summary;
@@ -140,6 +167,7 @@ export async function stageConsultation(j,scope,box,now) {
   check(!scope.state.messages.some(m=>m.from===agentId && m.requestId===request_id));
   const question=await box.send({agent_id:agentId,to:consultation.peerId,kind:'question',body,
     request_id,reply_to:lastAnswer?.id});
+  if(j.investigation?.routes)question.evidenceOffer=firstOffer(j,question.to);
   return fingerprint(question);
 }
 
@@ -147,7 +175,7 @@ export function reconcileConsultation(j,snapshot,run,now) {
   const {consume,answerHash,lastAnswer,exchanges}=readConsultation(j,snapshot,now,{committed:true});
   const pending=j.pending;
   if(j.config.role==='reviewer' && pending.answer.action==='hold')check(run.resultEvidence[1]===answerHash);
-  if (consume) j.questions.at(-1).answer=answerHash;
+  if (consume || (j.investigation?.routes && answerHash)) j.questions.at(-1).answer=answerHash;
   if (pending.answer.action!=='ask') return;
   const {state,task,cycle}=snapshot, {agentId,role}=j.config;
   const consultation=questionScope(j.config,j);
@@ -156,6 +184,7 @@ export function reconcileConsultation(j,snapshot,run,now) {
   const requestId=questionKey(j,pending);
   const question=state.messages.find(m=>m.from===agentId && m.requestId===requestId);
   validate(state.messages,question,agentId,consultation.peerId,'question',lastAnswer,now);
+  if(j.investigation?.routes)reviewerTrail(j,state,question,now);
   check(question.body===pending.answer.summary && fingerprint(question)===run.resultEvidence[1]);
   j.questions??=[];
   j.questions.push({subject:pending.subject,requestId,question:fingerprint(question),

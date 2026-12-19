@@ -83,6 +83,8 @@ For a one-file proposal that may need advice, offer [ask a peer and resume](EXEC
 
 For a new reviewer plan, offer [one evidence question](EXECUTION.md#ask-for-evidence-during-review) if a third worker has relevant facts. Confirm the assigned builder, separate peer, exact file grants and sharing with both providers. Use `--evidence-peer` only with approval. Reserve a turn for the verdict and leave the linked reply for the reviewer. A peer’s answer cannot authorize a change.
 
+If the fact is in a committed file, offer a [verified quote](EXECUTION.md#verify-a-quote-from-a-committed-file) instead. Confirm the task, exact commit, reference file, provider disclosure and eligible experts. The operator of each expert must approve sharing that file. Check that the chosen experts have started their one-use listeners before the reviewer starts. Never treat advertised availability as proof that a listener is running.
+
 For unattended work, offer [local builder alerts](EXECUTION.md#local-builder-alerts). Enable desktop delivery only at the operator's request. Read `node execute.mjs alerts` for the current event. Acknowledge the exact ID only after delivery through an authorized channel. An acknowledgement never supplies an answer or restarts work.
 
 When checking progress, run `node decision-inbox.mjs brief --json` in the operator’s [chosen inbox checkout](EXECUTION.md#find-a-missed-decision). Check `blockers` and `unavailable` alongside `decisions`, including seen questions. If a pending builder has a `waitingOn` label, inspect that reviewer’s local hold first. Treat an unconfirmed dispatch or result as uncertain. Verify the original listener and receipts before any retry.

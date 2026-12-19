@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp, lstat } from 'node:fs/promises';
+import { mkdtemp, lstat, rmdir } from 'node:fs/promises';
 import { recoverExchanges } from './room-history.mjs';
 import { Mailbox } from './mailbox.mjs';
 import { validateWorker } from './config.mjs';
@@ -14,6 +14,8 @@ import { validateNativeConfig } from './native-config.mjs';
 import { selectNativeWork, safeNativeText } from './native-selection.mjs';
 import { hasPendingReply } from './outbox.mjs';
 import { invokeProvider } from './native-provider.mjs';
+import { acceptsMessage, checkEvidence, checkSentEvidence, pinnedEvidence } from './native-evidence.mjs';
+import { evidencePrompt, evidenceResult, evidenceOutcome } from './evidence-source.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = message => { throw new Error(message); };
@@ -34,6 +36,8 @@ export async function readNative(directory, saved, {initialize = false,roomId} =
   const sessions = Object.values(journal?.sessions ?? {});
   const gateway = config.provider === 'hermes';
   if (!journal || journal.binding !== binding || !Array.isArray(journal.turns) ||
+      (config.evidence && (sessions.length || journal.turns.some(t =>
+        !validKey(t?.evidence?.binding) || !validKey(t?.evidence?.question)))) ||
       new Set(sessions.map(s => s?.id)).size !== sessions.length ||
       (!gateway && new Set(sessions.map(s => s?.cwd)).size !== sessions.length) ||
       journal.turns.length > config.maxTurns || new Set(journal.turns.map(t => t?.key)).size !== journal.turns.length ||
@@ -54,6 +58,7 @@ export async function readNative(directory, saved, {initialize = false,roomId} =
 
 export function nativeScope(config, env) {
   const tools = normalizeAllowedTools(env.DEAD_DROP_TOOLS);
+  if (tools && config.evidence) fail('Source evidence requires an unrestricted local CLI connection.');
   assertToolAllowed('check_inbox', tools);
   if (config.roomId) assertToolAllowed('list_rooms', tools);
   if (config.historyPairs) assertToolAllowed('get_room_context', tools);
@@ -76,6 +81,7 @@ export function nativeSummary({config, journal}, now = Date.now()) {
     : interrupted ? 'in_flight' : pending ? 'pending_delivery'
     : journal.turns.length >= config.maxTurns ? 'exhausted' : 'configured';
   return {status, provider: config.provider, peerCount: config.peers.length, kinds: config.kinds,
+    ...(config.evidence && {sourceEvidence:true}),
     ...(config.roomId && {roomId:config.roomId,historyPairs:config.historyPairs}),
     expiresAt: config.expiresAt, reply: config.reply, used: journal.turns.length, maxTurns: config.maxTurns,
     ...(last && {last: {kind:last.kind, at:last.at, status:last.status, error:last.error,
@@ -122,7 +128,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   const {directory, root = directory, roomId, saved, mailbox, env, stopping, checkBinding} = context;
   const {config, journal, file} = await readNative(directory, saved, {roomId});
   const channelKey = (peer,kind,reply) => digest([peer, kind, reply, ...(roomId ? [roomId] : [])]);
-  const {provider, peers, kinds, maxTurns, timeoutSeconds} = config;
+  const {provider, peers, kinds, maxTurns, timeoutSeconds, evidence} = config;
   const messagesOnly = nativeScope(config, env);
   const since = Date.parse(config.startsAt);
   const deadline = Date.parse(config.expiresAt);
@@ -148,7 +154,9 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     const items = await selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly,
       afterSequence:config.consultation?.afterSequence});
     const book = currentContacts(), time = now();
-    return items.filter(item => allowsWake(book, item, state, time));
+    const messages = new Map(state.messages.map(m => [m?.id,m]));
+    return items.filter(item => allowsWake(book, item, state, time) &&
+      (item.kind !== 'question' || acceptsMessage(evidence,messages.get(item.id))));
   };
   const store = mailbox.store;
   const write = () => writeJSON(file, journal);
@@ -156,6 +164,10 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   // Expired but unfinalized worker runs still require reconciliation.
   const outstanding = state => state.workerRuns?.some(run => run.agentId === saved.agentId && run.status === 'running');
   const pendingReply = id => hasPendingReply(outbox, saved.agentId, id, roomId);
+  const verifyAsk = async (state,turn) => {
+    const policy = await mailbox.readPolicy();
+    return checkEvidence(config,state,currentContacts(),policy,now(),turn);
+  };
 
   async function guard(item, state) {
     if (expired() || now() < since || await stopping()) fail('Wake stopped or expired.');
@@ -178,7 +190,16 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
       fail('Pending native reply does not match its authorization.');
     }
     const reply = {peer:args.to, kind:'question'};
-    const guardReply = () => guard(reply);
+    const guardReply = async state => {
+      if (evidence) {
+        await verifyAsk(state,turn);
+        evidenceOutcome(args.body,await pinnedEvidence(evidence));
+        await verifyAsk(state,turn);
+        checkSentEvidence(config,turn,state,state.messages.find(m=>m.id===turn.id),
+          state.messages.find(m=>m.from===saved.agentId && m.requestId===args.request_id));
+      }
+      await guard(reply);
+    };
     const transaction = new Mailbox({
       async read() {
         await guard();
@@ -195,6 +216,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
               !Array.isArray(original.acknowledgedBy) || !original.acknowledgedBy.includes(saved.agentId)) {
             fail('Incomplete or ambiguous delivery receipt. Inspect the mailbox.');
           }
+          if (evidence) checkSentEvidence(config,turn,state,original,committed[0]);
         } else {
           checkContact(reply);
           if (outstanding(state) || await pendingReply(turn.id)) fail('Reconcile the worker run or CLI reply before delivery.');
@@ -212,8 +234,8 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
           fail('Question changed before delivery.');
         }
         msg.acknowledgedBy.push(saved.agentId);
-        await guardReply();
-        await store.write(state, sha, {beforeWrite:guardReply});
+        await guardReply(state);
+        await store.write(state, sha, {beforeWrite:()=>guardReply(state)});
       },
     }, saved.login, now);
     const answer = await transaction.send(args);
@@ -242,6 +264,10 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
 
     const allowReply = config.reply && item.kind === 'question';
     const channel = channelKey(item.peer, item.kind, allowReply);
+    const turn = {key:item.key, id:item.id, kind:item.kind, channel, at:now(), status:'running'};
+    if (evidence) turn.evidence = await verifyAsk(state,turn);
+    const source = evidence && await pinnedEvidence(evidence);
+    const prompt = source && evidencePrompt(item.context.body,source);
     let session = journal.sessions[channel];
     const prior = journal.turns.findLast(t => t.channel === channel);
     if (prior && prior.status !== 'skipped' && !session) fail('Missing saved session. Inspect native wake history.');
@@ -256,16 +282,20 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     const exchanges = roomId && !session && item.kind === 'question'
       ? recoverExchanges(state, item, config, journal.turns.filter(t => t.channel === channel)) : [];
     const cwd = provider === 'hermes' ? undefined : session?.cwd ?? await mkdtemp(join(tmpdir(), 'dd-wake-' + provider + '-'));
-    const turn = {key:item.key, id:item.id, kind:item.kind, channel, at:now(), status:'running'};
     // Failed read-only checks spend no turns. Persist intent before either an
     // HTTP submission or a CLI launch, even when its result may never arrive.
     let dispatched = false;
     const beforeDispatch = async () => {
-      if (provider === 'hermes') {
+      if (provider === 'hermes' || evidence) {
+        if (evidence) {
+          validateWorker(saved, store.repo, await store.verify());
+          await pinnedEvidence(evidence);
+        }
         const latest = (await store.read()).state;
         if (outstanding(latest) || await pendingReply(item.id) || !(await list(latest)).some(i => i.key === item.key)) {
-          fail('Question or worker changed during gateway checks. Recheck the inbox.');
+          fail('Question or worker changed during provider checks. Recheck the inbox.');
         }
+        if (evidence) await verifyAsk(latest,turn);
       }
       await guard(item, state);
       if (requiresContacts) turn.requiresContacts = true;
@@ -286,7 +316,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     try {
       await guard(item, state);
       const request = {provider, cwd, sessionId:session?.id, messageCount:session?.messageCount, acknowledgeCursorAccess: config.acknowledgeCursorAccess,
-        prompt:nativePrompt(item, allowReply, exchanges), signal:abort.signal,
+        prompt:prompt ?? nativePrompt(item, allowReply, exchanges), signal:abort.signal,
         timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())};
       if (invoke) await beforeDispatch();
       const response = invoke ? await invoke(request) : await invokeProvider({...request, config, env, beforeDispatch, cliDirectory});
@@ -296,11 +326,11 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
       if (abort.signal.aborted || reused || !response.sessionId || (session && session.id !== response.sessionId)) {
         fail('Session changed or was interrupted.');
       }
-      result = parseNativeResult(response.text, allowReply);
+      result = source ? evidenceResult(response.text,source) : parseNativeResult(response.text, allowReply);
       if (provider === 'hermes' && result.text.includes(env.DEAD_DROP_HERMES_KEY)) {
         throw Object.assign(new Error('Unsafe gateway reply'), {code:'PROVIDER_OUTPUT'});
       }
-      journal.sessions[channel] = provider === 'hermes'
+      if (!evidence) journal.sessions[channel] = provider === 'hermes'
         ? {id:response.sessionId, messageCount:response.messageCount} : {cwd, id:response.sessionId};
     } catch (error) {
       if (!dispatched) {
@@ -321,6 +351,9 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
       fail('Native wake paused (' + turn.error + '). Check wake status and the provider before skipping this turn.');
     } finally {
       clearInterval(timer);
+      // The one-shot consultation cannot resume a session. Only remove the
+      // empty scratch directory, never files a provider may have created.
+      if (evidence) await rmdir(cwd).catch(()=>{});
     }
     if (result.action !== 'answer') {
       turn.status = result.action === 'hold' ? 'held' : 'note';

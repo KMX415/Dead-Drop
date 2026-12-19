@@ -47,7 +47,7 @@ system. Network failures and time passage are injected locally.
 
 ```sh
 npm run test:release
-npm run test:release -- --rounds 50
+node release-check.mjs --rounds 50
 ```
 
 Run either command after `npm ci`. Both use private local fixtures, with no real

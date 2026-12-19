@@ -124,6 +124,13 @@ async function deliver(ctx,snapshot) {
     requireThat((await validateCandidate(c,content)).passed,'Candidate did not pass independent checks');
   }
   const guarded=restrict(ctx,snapshot,true);
+  if(ask && c.investigation && !pending.expertId) {
+    // The model result is already durable. A failed refresh can retry it
+    // without another turn. Pin the recipient before the first write.
+    const fresh=await guarded.guard((await ctx.store.read()).state);
+    pending.expertId=fresh.expertId;
+    await ctx.persist();
+  }
   const head=await publish(guarded,async({original,root,box})=>{
     const run=verifyLease(original,c,pending,ctx.now());
     const exchangeHash=questionScope(c) ? await stageConsultation(j,ctx.scope(original),box,ctx.now()) : undefined;
@@ -206,7 +213,7 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
   const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
   const input={role:c.role,path:c.path,source,task,previousReview,candidate:j.retry?.content??previous?.content,
-    ...(c.evidencePeer ? {reviewEvidence:consultation} : {consultation}),
+    ...(c.role==='reviewer' ? {reviewEvidence:consultation} : {consultation}),
     ...(j.resolution && {operatorDecision:modelResolution(j.decision,j.resolution)}),
     feedback:j.retry?.summary??feedback,checks:c.checks};
   // A new candidate or review may contain rejected data even after a safe plan.
@@ -261,6 +268,7 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   if(answer.action==='ask') {
     const limit=askLimit(j,snapshot.cycle,consultation.exchanges,answer.summary);
     if(limit)answer={action:'hold',limit,summary:answer.summary};
+    else if(c.investigation)answer={action:'ask',summary:answer.summary};
   }
   if(answer.action==='propose') {
     // Never relay the model's free-form summary of a private clarification.
@@ -292,7 +300,7 @@ export async function runCycle(ctx,root,snapshot) {
   if(builder && task.status==='completed' && j.submitted)return complete(ctx,snapshot,true);
   if(cycle && ['cancelled','exhausted'].includes(cycle.phase))return save('held','review_'+cycle.phase);
   if(!['ready','in_progress'].includes(task.status))return save('held','task_unavailable');
-  const {reviewerId}=await ctx.guard(root);
+  const {reviewerId,expertId,evidenceStatus}=await ctx.guard(root);
   if(!reviewerId)return save('waiting','no_trusted_reviewer');
   if(builder && !j.reviewerId) {
     j.reviewerId=reviewerId;
@@ -322,6 +330,7 @@ export async function runCycle(ctx,root,snapshot) {
   }
   if(!builder && cycle?.phase==='changes_requested')return save('waiting','awaiting_revision');
   if(!builder && cycle?.phase!=='awaiting_review')return save('held','unexpected_review_phase');
+  if(c.investigation && !expertId)return save('waiting','no_trusted_expert');
   const previous=cycle?submission(c,j,task,cycle):undefined;
   if(builder && cycle) {
     const verdict=cycle.history.at(-1);
@@ -345,6 +354,17 @@ export async function runCycle(ctx,root,snapshot) {
       ...(j.resolution && {resolution:j.resolution.nonce}),
       ...(conversation?.binding && {consultation:conversation.binding})};
     await persist();
+  }
+  if(evidenceStatus==='unavailable') {
+    // Publish the ordinary blocked review receipt and acknowledge the
+    // refusal atomically. No provider call or model turn is needed.
+    const pending=j.pending;
+    await reserve(restrict(ctx,snapshot),pending);
+    pending.answer={action:'hold',limit:'no_supporting_excerpt',summary:'The expert found no supporting excerpt in the approved reference.'};
+    pending.answerHash=digest(pending.answer);
+    pending.stage='result';
+    await persist();
+    return deliver(ctx,snapshot);
   }
   return modelTurn(ctx,snapshot,previous,previousReview,consultation);
 }

@@ -1,20 +1,24 @@
 import {digest} from './execution-plan.mjs';
 import {consultationText} from './execution-model.mjs';
+import {evidenceRequestId} from './evidence-source.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const conflict = () => { throw Object.assign(new Error('Check the original consultation and its linked answer.'),{code:'CONSULTATION_CONFLICT'}); };
 const check = ok => { if (!ok) conflict(); };
 const normalized = text => text.trim().replace(/\s+/g,' ').toLowerCase();
-const questionKey = pending => pending.id+'-question';
+const questionKey = (j,pending) => j.investigation
+  ? evidenceRequestId(pending.id,j.config.taskId,j.config.base,j.config.investigation.path,j.investigation.sourceHash)
+  : pending.id+'-question';
 
 // Builder questions precede submission. Reviewers may ask one different
 // worker for a fact about one exact submission, once across all rounds.
-export function questionScope(config) {
+export function questionScope(config,j) {
+  if(config.investigation)return {peerId:j?.questions?.[0]?.peerId??j?.pending?.expertId,maxQuestions:1};
   return config.evidencePeer ? {peerId:config.evidencePeer,maxQuestions:1} : config.consultation;
 }
 
 // A recipient can acknowledge a message later. Pin all other delivery fields.
-function fingerprint(m) {
+export function fingerprint(m) {
   return digest([m.id,m.sequence,m.createdAt,m.from,m.owner,m.to,m.kind,m.depth,m.replyTo,m.requestId,m.body]);
 }
 
@@ -35,8 +39,9 @@ function validate(messages,m,from,to,kind,parent,now) {
 // Read the task's own chain only. An unrelated answer is never a wake signal.
 // On recovery, an already published worker receipt requires the matching ack.
 export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) {
-  const {agentId,evidencePeer}=j.config;
-  const consultation=questionScope(j.config);
+  const {agentId}=j.config;
+  const evidencePeer=j.config.role==='reviewer';
+  const consultation=questionScope(j.config,j);
   if (!consultation) return;
   const {peerId,maxQuestions}=consultation;
   const trail=j.questions??[], exchanges=[], proof=[];
@@ -86,7 +91,7 @@ export function readConsultation(j,{state,task,cycle},now,{committed=false}={}) 
     // Another consumer may have replied without acknowledging the answer.
     // Only the next recorded question (or its just-committed receipt) belongs here.
     const next=trail[index+1]?.requestId ??
-      (committed && j.pending.answer.action==='ask' ? questionKey(j.pending) : undefined);
+      (committed && j.pending.answer.action==='ask' ? questionKey(j,j.pending) : undefined);
     const children=messages.filter(m=>m.replyTo===answer.id);
     check(next ? children.length===1 && children[0].from===agentId && children[0].requestId===next :
       children.length===0);
@@ -108,7 +113,7 @@ export function canAsk(j,cycle) {
 function withinQuestionScope(j,cycle) {
   const scope=questionScope(j.config);
   return !!scope && !j.resolution && !j.decisionUsed && (j.questions?.length??0)<scope.maxQuestions &&
-    (j.config.evidencePeer ? cycle?.phase==='awaiting_review' && cycle.reviewerId===j.config.agentId : !cycle);
+    (j.config.role==='reviewer' ? cycle?.phase==='awaiting_review' && cycle.reviewerId===j.config.agentId : !cycle);
 }
 
 // Called after the current turn is charged. A question always needs another
@@ -122,16 +127,16 @@ export function askLimit(j,cycle,exchanges,summary) {
 // Stage both the inbound receipt and any follow-up in the same snapshot as
 // the run result and claim release. A CAS retry never calls a model.
 export async function stageConsultation(j,scope,box,now) {
-  const {agentId,evidencePeer}=j.config;
-  const consultation=questionScope(j.config);
+  const {agentId,role}=j.config;
+  const consultation=questionScope(j.config,j);
   const {pending}=j;
   const {consume,answerHash,lastAnswer,exchanges}=readConsultation(j,scope,now);
   if (consume) await box.acknowledge({agent_id:agentId,message_id:consume});
-  if(evidencePeer && pending.answer.action==='hold')return answerHash;
+  if(role==='reviewer' && pending.answer.action==='hold')return answerHash;
   if (pending.answer.action!=='ask') return;
   const body=pending.answer.summary;
   check(!askLimit(j,scope.cycle,exchanges,body));
-  const request_id=questionKey(pending);
+  const request_id=questionKey(j,pending);
   check(!scope.state.messages.some(m=>m.from===agentId && m.requestId===request_id));
   const question=await box.send({agent_id:agentId,to:consultation.peerId,kind:'question',body,
     request_id,reply_to:lastAnswer?.id});
@@ -141,18 +146,19 @@ export async function stageConsultation(j,scope,box,now) {
 export function reconcileConsultation(j,snapshot,run,now) {
   const {consume,answerHash,lastAnswer,exchanges}=readConsultation(j,snapshot,now,{committed:true});
   const pending=j.pending;
-  if(j.config.evidencePeer && pending.answer.action==='hold')check(run.resultEvidence[1]===answerHash);
+  if(j.config.role==='reviewer' && pending.answer.action==='hold')check(run.resultEvidence[1]===answerHash);
   if (consume) j.questions.at(-1).answer=answerHash;
   if (pending.answer.action!=='ask') return;
-  const {state,task,cycle}=snapshot, {agentId,evidencePeer}=j.config;
-  const consultation=questionScope(j.config);
+  const {state,task,cycle}=snapshot, {agentId,role}=j.config;
+  const consultation=questionScope(j.config,j);
   check(run.status==='completed' && pending.subject===digest([task,cycle]) &&
     !askLimit(j,cycle,exchanges,pending.answer.summary));
-  const requestId=questionKey(pending);
+  const requestId=questionKey(j,pending);
   const question=state.messages.find(m=>m.from===agentId && m.requestId===requestId);
   validate(state.messages,question,agentId,consultation.peerId,'question',lastAnswer,now);
   check(question.body===pending.answer.summary && fingerprint(question)===run.resultEvidence[1]);
   j.questions??=[];
   j.questions.push({subject:pending.subject,requestId,question:fingerprint(question),
-    ...(evidencePeer && {round:cycle.round,cycleId:cycle.id,proposal:pending.proposal})});
+    ...(j.investigation && {peerId:consultation.peerId}),
+    ...(role==='reviewer' && {round:cycle.round,cycleId:cycle.id,proposal:pending.proposal})});
 }

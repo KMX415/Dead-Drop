@@ -54,7 +54,7 @@ const reviewerClockSkewMs=60_000;
 const uuid=value=>typeof value==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const hashes=(values,count)=>Array.isArray(values) && values.length===count &&
   [...values].every(value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value));
-function intactReviewRun(run,runs,archived,submittedAt,now) {
+export function intactReviewRun(run,runs,archived,submittedAt,now) {
   const {id,requestId,host,trigger,provider,leaseMinutes,startedAt,finishedAt,leaseUntil,
     scheduleId,schedulerRunId,evidence,resultEvidence,summary,status}=run;
   if(!uuid(id) || !uuid(requestId) || run.finishRequestId!==requestId+'-finish' ||

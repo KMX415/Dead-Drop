@@ -12,6 +12,9 @@ import { GitHubStore } from './github.mjs';
 import { checkGateway } from './hermes-gateway.mjs';
 import { providerAvailability } from './native-provider.mjs';
 import { manageConsultation } from './consultation.mjs';
+import { contactReader } from './contacts.mjs';
+import { policyReader } from './coordination.mjs';
+import { bindEvidence } from './native-evidence.mjs';
 
 const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
 const usage = [
@@ -21,6 +24,9 @@ const usage = [
   'node wake.mjs configure --provider codex|claude|cursor|hermes --peer WORKER_ID [--peer WORKER_ID] --hours N',
   '  [--kinds question,handoff,review_request,accept_task,review_submission,revise_submission,verify_handoff]',
   '  [--preset conservative|balanced|active | --max-turns 20] [--timeout-seconds 120] [--reply]',
+  '  As a source expert, choose codex or claude, one reviewer, --max-turns 1 --reply and add',
+  '  --evidence-project ABSOLUTE --evidence-base FULL_SHA --evidence-task TASK_ID --evidence-source FILE --share-source',
+  '  The provider receives the approved file and question. The mailbox retains the cited lines or a refusal, path, commit and digest.',
   '  Presets set only the new turn limit. Conservative and balanced give 20 turns, active gives 100.',
   '  Add --room ROOM_ID to every command for a separate room. Configure with --history-pairs 1..5 to share earlier answered exchanges.',
   '  Cursor requires --acknowledge-cursor-access (local files and profile tools may be available).',
@@ -83,7 +89,10 @@ export async function manageNative(action, args, {
       if (!workers.every(id => state.agents[id]?.id === id && state.agents[id].owner === id.split('/')[0])) {
         throw new Error('Check the exact worker IDs against team_status in this mailbox.');
       }
-      await configureNative(directory, saved, args, {now:now(),roomId,env});
+      const evidenceBinding = config.evidence && await bindEvidence(config,state,
+        contactReader(repo,saved.login,root)(saved.agentId),
+        await policyReader(repo,saved.login,join(root,'autonomy.json'))(), now());
+      await configureNative(directory, saved, args, {now:now(),roomId,env,evidenceBinding});
       return nativeSummary(await readNative(directory, saved, {initialize:true,roomId}), now());
     }
     const record = await readNative(directory, saved, {roomId});

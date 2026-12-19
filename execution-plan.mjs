@@ -1,13 +1,14 @@
 import {createHash} from 'node:crypto';
 import {isAbsolute, join} from 'node:path';
 import {validateWorker} from './config.mjs';
-import {relativePath} from './coordination.mjs';
+import {relativePath,validatePolicy} from './coordination.mjs';
 import {validateRoomId,projectRoom} from './rooms.mjs';
 import {assertContent,readSource} from './execution-files.mjs';
 import {modelChecks,modelPath,modelTask,fileText} from './execution-model.mjs';
 import {localRecord} from './worker-state.mjs';
 import {contactReader} from './contacts.mjs';
-import {authorizeConsultation,authorizeEvidencePeer} from './execution-access.mjs';
+import {authorizeConsultation,authorizeEvidencePeer,eligibleExperts} from './execution-access.mjs';
+import {readEvidence} from './evidence-source.mjs';
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const contentHash = text => createHash('sha256').update(text,'utf8').digest('hex');
@@ -29,6 +30,8 @@ export function validateJob(config,saved) {
   if(consulting)common.push('consultation');
   const evidence=config?.role==='reviewer' && Object.hasOwn(config,'evidencePeer');
   if(evidence)common.push('evidencePeer');
+  const investigating=config?.role==='reviewer' && Object.hasOwn(config,'investigation');
+  if(investigating)common.push('investigation');
   const routing=config?.role==='dispatcher';
   exactFields(config,[...common,...(routing?['maxAttempts','timeoutMinutes']:
     ['project','base','provider','checks','maxTurns','maxRounds','shareFile'])]);
@@ -61,8 +64,17 @@ export function validateJob(config,saved) {
       requireThat(maxQuestions===1 || maxQuestions===2,'maxQuestions must be 1 or 2');
       requireThat(config.maxTurns>maxQuestions,'Set --max-turns high enough for the questions and a proposal turn.');
     }
-    if(evidence) {
-      checkPeerId(config.evidencePeer,saved);
+    if(investigating) {
+      exactFields(config.investigation,['path','capability']);
+      const {path,capability}=config.investigation;
+      modelPath(path);
+      requireThat(!evidence && config.roomId===null && relativePath(path)!==relativePath(config.path),
+        'Choose a separate reference file in the original mailbox without an explicit evidence peer');
+      requireThat(typeof capability==='string' && /^[a-z0-9][a-z0-9_.-]{0,63}$/.test(capability),
+        'Use a lowercase evidence capability name of up to 64 letters, digits, dots, hyphens or underscores');
+    }
+    if(evidence)checkPeerId(config.evidencePeer,saved);
+    if(evidence || investigating) {
       requireThat(config.maxTurns>=2,'Set --max-turns to at least 2 for an evidence question and an independent review.');
     }
   }
@@ -112,14 +124,28 @@ export async function inspectPlan(config,{directory,store,env,now}) {
     authorize({state,actorId:saved.agentId,login:saved.login,repo:config.repo,
       peerId:config.evidencePeer??config.consultation.peerId,path:config.path,book,now:at,task});
   }
+  let investigation;
+  if(config.investigation) {
+    const policy=validatePolicy(await localRecord(join(directory,'autonomy.json')),config.repo,saved.login);
+    const book=contactReader(config.repo,saved.login,directory)(saved.agentId);
+    const peers=eligibleExperts({state,task,actorId:saved.agentId,login:saved.login,repo:config.repo,
+      path:config.path,book,now:now()},config.investigation,policy).slice(0,3);
+    requireThat(peers.length,'No available trusted expert covers this capability and both file grants');
+    const source=await readEvidence({project:config.project,base:config.base,path:config.investigation.path});
+    investigation={sourceHash:source.sha256,peers};
+  }
   const taskHash=taskDigest(task);
-  const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision]);
-  return {config,taskHash,sourceHash,confirm,
+  const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision,
+    ...(investigation?[investigation]:[])]);
+  return {config,taskHash,sourceHash,confirm,...(investigation && {investigation}),
     task:{...details,createdBy:task.createdBy,
       assigneeId:task.assigneeId,revision:task.revision},
     notice:config.role==='dispatcher'?'Authorizes trusted routing of this task only.':
       'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'+
       (config.consultation?' The builder can share model-generated questions with the selected peer in the private mailbox. Linked answers go to the builder’s provider.':'')+
+      (investigation?' Approve the listed experts in priority order. The first still eligible may receive one question.'+
+        ' Its provider can read the approved reference file. The mailbox retains the question, source path, revision, digest and excerpt.'+
+        ' The reviewer checks the quote locally before sharing it with its provider. No automatic approval.':'')+
       (config.evidencePeer?' The reviewer may spend one turn to ask the selected peer one factual question per job.'+
         ' The peer may send the model-generated question to its own provider. The private mailbox retains the question and reply.'+
         ' The linked answer goes to the reviewer’s provider for independent review. It grants no permission or approval.':'')};

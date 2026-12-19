@@ -16,7 +16,7 @@ export const change={action:'request_changes',summary:'Please retain the existin
 export const fixed='{"count":2,"label":"demo"}\n';
 export const source='{"count":1,"label":"demo"}\n';
 const save=(path,obj)=>writeFile(path,JSON.stringify(obj));
-export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,auto=true,consultant=false,v2=false}={}) {
+export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,auto=true,consultant=false,consultantLogin,v2=false}={}) {
   const folder=await realpath(await mkdtemp(join(tmpdir(),'dd-cycle-')));
   t.after(()=>rm(folder,{recursive:true,force:true}));
   const project=join(folder,'project');
@@ -76,7 +76,7 @@ export async function fixture(t,{room=true,crossOwner=false,turns=3,rounds=2,aut
       revoke:peer=>manageContacts(['revoke','--peer',peer.id],options)};
   };
   const a=await peer('builder','author'), b=await peer('reviewer',crossOwner?'other':'author');
-  const advisor=consultant?await peer('consultant',b.login):undefined;
+  const advisor=consultant?await peer('consultant',consultantLogin??b.login):undefined;
   const roomId=room?(await a.box.createRoom({agent_id:a.id,title:'Docs',objective:'One file',completion:'Approval',
     participant_ids:advisor?[b.id,advisor.id]:[b.id],request_id:'room'})).id:null;
   const task=await call(a.box,'create_task',{agent_id:a.id,...(room && {room_id:roomId}),kind:'implementation',

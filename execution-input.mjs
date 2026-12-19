@@ -9,6 +9,7 @@ export const executionUsage = [
   '  Builders and reviewers also need --project DIR --base HEAD|FULL_SHA --provider codex|claude --syntax json|javascript|text --share-file',
   '  Builders may opt in with --consult-peer WORKER_ID [--max-questions 1|2]. Each question uses one turn. Reserve another for the proposal.',
   '  Reviewers may use --evidence-peer WORKER_ID to ask a third worker one factual question per job. Reserve at least two turns.',
+  '  Or use --evidence-source FILE --evidence-capability NAME to verify a quote from a committed file in the original mailbox.',
   '  Optional limits --max-turns 3 --max-rounds 2. Text requires at least one assertion.',
   '  Repeat --contains TEXT, --excludes TEXT, --json-equals count=2 or --json-string label=demo.',
   '  Dispatcher limits default to --max-attempts 3 --timeout-minutes 30.',
@@ -40,7 +41,8 @@ function check(ok, message) {
 
 const common = ['role','task','path','expires-at','room'];
 const dispatch = ['max-attempts','timeout-minutes'];
-const model = ['project','base','provider','syntax','max-turns','max-rounds','evidence-peer'];
+const model = ['project','base','provider','syntax','max-turns','max-rounds','evidence-peer',
+  'evidence-source','evidence-capability'];
 const consultation = ['consult-peer','max-questions'];
 const assertions = ['contains','excludes','json-equals','json-string'];
 const options = {
@@ -105,6 +107,12 @@ export function parseExecutionArgs([action,...args]) {
     check(flags.role==='reviewer','Only reviewers may use --evidence-peer.');
     check(flags['evidence-peer'].trim(),'Specify --evidence-peer with an exact worker ID.');
   }
+  if (seen.has('evidence-source') || seen.has('evidence-capability')) {
+    check(flags.role==='reviewer' && !seen.has('evidence-peer') && !seen.has('room'),
+      'Use source evidence for a reviewer in the original mailbox without --room or --evidence-peer.');
+    check(flags['evidence-source']?.trim() && flags['evidence-capability']?.trim(),
+      'Specify both --evidence-source FILE and --evidence-capability NAME.');
+  }
   const allowed = routing ? dispatch : [...model,...assertions,...consultation,'share-file'];
   check(Object.keys(flags).every(k=>common.includes(k)||allowed.includes(k)),
     routing ? 'Dispatchers only take task, path, expiry, room and delivery limits.' : 'Only dispatchers take delivery limits.');
@@ -168,6 +176,9 @@ export async function jobFromFlags(flags,saved) {
       job.consultation = {peerId:flags['consult-peer'],maxQuestions:number(flags,'max-questions',1,2)};
     }
     if (flags['evidence-peer']!==undefined) job.evidencePeer=flags['evidence-peer'];
+    if (flags['evidence-source']!==undefined) {
+      job.investigation={path:flags['evidence-source'],capability:flags['evidence-capability']};
+    }
     job.checks = flags.checks;
     check(flags.base==='HEAD' || /^[a-f0-9]{40}$/.test(flags.base),'Use --base HEAD or a full lowercase commit SHA.');
     job.base = flags.base;

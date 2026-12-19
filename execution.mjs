@@ -8,7 +8,8 @@ import {validatePolicy,relativePath,within} from './coordination.mjs';
 import {contactReader} from './contacts.mjs';
 import {Mailbox} from './mailbox.mjs';
 import {roomTarget} from './room-tools.mjs';
-import {authorizeExecution,authorizeConsultation,authorizeEvidencePeer} from './execution-access.mjs';
+import {authorizeExecution,authorizeConsultation,authorizeEvidencePeer,eligibleExperts} from './execution-access.mjs';
+import {readEvidence,evidenceOutcome} from './evidence-source.mjs';
 import {questionScope,readConsultation} from './execution-consult.mjs';
 import {safeNativeText} from './native-selection.mjs';
 import {builderAdvice,fileText,operatorAnswer} from './execution-model.mjs';
@@ -22,19 +23,28 @@ const terminal = new Set(['held','expired','stopped','completed']);
 // Treat journal fields as untrusted even when the immutable plan matches.
 const reasons = {
   waiting: ['authorized','awaiting_assignment','awaiting_acceptance','awaiting_submission','awaiting_revision',
-    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder','awaiting_answer','decision_recorded'],
+    'awaiting_verdict','no_trusted_reviewer','no_trusted_builder','no_trusted_expert','awaiting_answer','decision_recorded'],
   progress: ['accepted','routed','repair_validation','review_requested','changes_requested'],
   completed: ['proposal_approved','review_approved','delivery_accepted'],
   held: ['provider_requested_decision','validation_budget','review_budget','invalid_submission','review_cancelled',
     'review_exhausted','task_unavailable','unexpected_review_phase','turn_budget','delivery_budget',
     'unknown_provider_outcome','operator_review_required','invalid_provider_input',
-    'question_budget','repeated_question','consultation_conflict'],
+    'question_budget','repeated_question','consultation_conflict','no_supporting_excerpt'],
   expired: ['deadline'],
   stopped: ['operator_stop'],
 };
 function validateProgress(j) {
   const c=j.config;
   const routing=c.role==='dispatcher';
+  if(c.investigation) {
+    const peers=j.investigation?.peers;
+    requireThat(c.role==='reviewer' && !j.decisionReceipt && !j.resolution &&
+      Array.isArray(peers) && peers.length>=1 && peers.length<=3 && new Set(peers).size===peers.length &&
+      /^[0-9a-f]{64}$/.test(j.investigation.sourceHash) &&
+      (!j.questions?.length || peers.includes(j.questions[0].peerId)) &&
+      (j.pending?.expertId===undefined || j.pending.answer?.action==='ask' && peers.includes(j.pending.expertId)),
+      'Check the selected evidence source and expert list');
+  }
   const integer=(value,min,max)=>Number.isSafeInteger(value) && value>=min && value<=max;
   requireThat(['builder','reviewer','dispatcher'].includes(c.role) &&
     typeof j.status==='string' && Object.hasOwn(reasons,j.status) && reasons[j.status].includes(j.reason) &&
@@ -65,7 +75,8 @@ async function active(directory) {
   validateProgress(journal);
   return {file,journal,stop:join(folder,pointer.id+'.stop')};
 }
-const binding = j=>digest([j.id,j.config,j.login,j.taskHash,j.sourceHash,j.confirm,j.initialRevision,j.initialAssignee]);
+const binding = j=>digest([j.id,j.config,j.login,j.taskHash,j.sourceHash,j.confirm,j.initialRevision,j.initialAssignee,
+  ...(j.investigation?[j.investigation]:[])]);
 const reviewWaitKey = j=>digest([binding(j),j.reviewerId,j.cycleId,j.round,j.submitted]);
 
 // Only expose the current actionable hold. The event key changes with the
@@ -132,7 +143,7 @@ function view(j) {
 // Keep the ordinary status, listener logs and mailbox receipts free of this text.
 function decisionDetails(report,j) {
   const reviewerHold=j.config.role==='reviewer' && report.status==='held' &&
-    ['provider_requested_decision','question_budget','consultation_conflict'].includes(report.reason);
+    ['provider_requested_decision','question_budget','consultation_conflict','no_supporting_excerpt'].includes(report.reason);
   if(!reviewerHold && (!j.config.consultation || !['held','expired'].includes(report.status)))return report;
   const next=reviewerHold?'The reviewer stopped without a verdict. Inspect the proposal and its acceptance criteria. You cannot resume this review with a builder answer.':
     report.status==='expired'?'Review the deadline and any unanswered question. No further turns are authorized.':
@@ -247,6 +258,7 @@ export async function startExecution(config,confirm,options) {
     const file=join(root(directory),id+'.json');
     const prior=await localRecord(file);
     const journal={id,config,confirm,taskHash:plan.taskHash,sourceHash:plan.sourceHash,
+      ...(plan.investigation && {investigation:plan.investigation}),
       login:config.agentId.split('/')[0],initialRevision:plan.task.revision,initialAssignee:plan.task.assigneeId,
       status:'waiting',reason:'authorized',turns:0,round:0};
     // If publication of active.json was interrupted, only the original,
@@ -351,6 +363,9 @@ function executionContext(options,job) {
     requireThat(Date.parse(scope.expires_at)>now(),'Local policy expired');
     return scope;
   };
+  // The reference is an immutable Git blob. Cache it for this step only,
+  // never in the journal or mailbox. Always recheck grants on retries.
+  let reference;
   const guard=async (rootState,{committed=false}={})=>{
     const currentPolicy=await local();
     const {state,task,cycle}=scoped(rootState,c,login);
@@ -361,12 +376,30 @@ function executionContext(options,job) {
     const peerId=reviewer?task.assigneeId:j.reviewerId;
     const {reviewerId}=authorizeExecution({state,actorId:c.agentId,login,task,policy:currentPolicy,
       book,now:now(),role:c.role,path:c.path,peerId,consultantId:c.consultation?.peerId});
+    let expertId,evidenceStatus;
     if(questionScope(c)) {
-      if(c.evidencePeer)requireThat(task.assigneeId===j.initialAssignee,'Evidence requires the original builder');
-      const authorize=c.evidencePeer ? authorizeEvidencePeer : authorizeConsultation;
-      authorize({state,actorId:c.agentId,login,repo:c.repo,peerId:questionScope(c).peerId,
-        path:c.path,book,now:now(),task});
+      if(reviewer)requireThat(task.assigneeId===j.initialAssignee,'Evidence requires the original builder');
+      const scope={state,actorId:c.agentId,login,repo:c.repo,peerId:questionScope(c,j).peerId,
+        path:c.path,book,now:now(),task};
+      if(c.investigation) {
+        const peers=eligibleExperts(scope,c.investigation,currentPolicy,j.investigation.peers,
+          {addressed:!!j.questions?.length});
+        expertId=scope.peerId??peers[0];
+        if(scope.peerId || j.pending)requireThat(peers.includes(expertId),'Source expert no longer authorized');
+      } else {
+        const authorize=reviewer ? authorizeEvidencePeer : authorizeConsultation;
+        authorize(scope);
+      }
       const conversation=readConsultation(j,{state,task,cycle},now(),{committed});
+      if(c.investigation && conversation.exchanges?.length) {
+        try {
+          reference??=await readEvidence({project:c.project,base:c.base,path:c.investigation.path});
+          requireThat(reference.sha256===j.investigation.sourceHash,'Evidence source changed');
+          evidenceStatus=evidenceOutcome(conversation.exchanges[0].answer,reference);
+        } catch {
+          throw Object.assign(new Error('Cannot verify the evidence against the approved source'),{code:'CONSULTATION_CONFLICT'});
+        }
+      }
       if(j.resolution)verifyDecision(j,rootState,{task,cycle},conversation,{committed});
     }
     if(cycle) {
@@ -379,7 +412,7 @@ function executionContext(options,job) {
       requireThat(grant?.wake && grant.kinds.includes('revise_submission') &&
         grant.paths.some(p=>within(relativePath(c.path),p)),'Revision requires a revise_submission wake grant');
     }
-    return {state,task,cycle,reviewerId};
+    return {state,task,cycle,reviewerId,expertId,evidenceStatus};
   };
   return {...options,journal:j,config:c,login,guard,local,contacts,policy,persist,save,
     spent:join(root(directory),j.id+'.decision-spent.json'),

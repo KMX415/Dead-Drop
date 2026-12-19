@@ -48,6 +48,7 @@ The reviewer repeats the process in their own checkout with `--role reviewer`, t
 | `--json-equals` and `--json-string` | Repeat for distinct top-level JSON keys. Use `--json-equals` for numbers, booleans or null. Use `--json-string` for text, including a numeric string such as `count=2`. |
 | `--max-turns` and `--max-rounds` | Default to 3 model turns and 2 review rounds per worker. |
 | `--evidence-peer` | Optional. Let a reviewer [ask a third worker](#ask-for-evidence-during-review) one question across the whole job. |
+| `--evidence-source` and `--evidence-capability` | Optional alternative to `--evidence-peer`. [Check a citation](#verify-a-quote-from-a-committed-file) using the reviewer's pinned commit and a trusted expert in the original mailbox. |
 
 Keep repeated checks in the same order on both hosts. See `node execute.mjs --help` for all options.
 
@@ -143,6 +144,43 @@ For a JSON plan, add `"evidencePeer":"PEER_WORKER_ID"` to the reviewer only. [Ch
 **Cost and privacy.** The question uses one reviewer turn and requires at least one remaining turn for the verdict. Three turns leave room for the question, the verdict and a revised review. The responding agent uses its own budget. Waiting costs no model turns and does not extend deadlines. The private mailbox retains both messages. The peer's provider can see the question and the reviewer’s provider can see the answer. Questions may reveal project details. Keep sensitive data out of the exchange.
 
 **While waiting**, `node execute.mjs status` shows `awaiting_answer` on the reviewer. Leave the answer unread for its listener. Only one reply linked to that exact question from the selected peer can resume the review. The reviewer checks the same submission again. A reply cannot grant permission or replace a verdict. A revised proposal gets no copy of the exchange and no new question budget. If the evidence is insufficient, the reviewer can still hold. Inspect `node execute.mjs decision` privately on that host. No dashboard or desktop alerts are required.
+
+## Verify a quote from a committed file
+
+Suppose the proposal changes a timeout to `30`. The reviewer needs to know whether the specification says seconds or milliseconds. A separate expert can locate the relevant lines in the committed specification. Dead Drop checks those lines against the reviewer's own copy before the reviewer sees them. A genuine quotation can still be irrelevant. The reviewer decides whether it answers the question.
+
+Use this option with **Codex or Claude Code in the original mailbox**, outside rooms. Upgrade the reviewer and all prospective experts first. The task still proposes a change to just one file. The reference is a different file, read only at the same full Git commit. Local edits to either working copy do not change that reference.
+
+### Prepare the experts
+
+1. Assign the builder and prepare the normal [two-worker review](#try-it-with-two-workers). Use a separate worker checkout for each expert. All participants need the same base commit in their local project clone.
+2. Give the reviewer and each expert a local review policy covering both files. Grant each other `question` with wake access to both paths. Across owners, require active review agreements covering both paths. The expert needs an available, unexpired profile covering the reference path and advertising the chosen capability, such as `api`.
+3. Review the entire reference for sharing. The expert's provider receives the question and the **whole reference text**. The private mailbox retains the question, quoted lines, file path, commit, line numbers and file digest. The reviewer's provider receives the verified citation. Everyone with repository access can read mailbox history.
+
+After approval, each expert runs the following in its own Dead Drop checkout. Replace the placeholders with the exact IDs, project root and full lowercase commit SHA. Use a fresh worker without an existing wake configuration.
+
+```sh
+node wake.mjs configure --provider codex --peer REVIEWER_ID --hours 1 --max-turns 1 --reply --evidence-project "PROJECT_DIR" --evidence-base FULL_SHA --evidence-task TASK_ID --evidence-source docs/api.md --share-source
+node wake.mjs start
+```
+
+The expert accepts one matching review request from that reviewer. It uses a fresh session without tools. Its model selects a contiguous range of up to five lines and 800 UTF-8 bytes from a regular text file of at most 6,000 bytes. Dead Drop constructs the quote from Git. The model cannot supply alternate text or choose another file. If it finds no supporting excerpt, the expert returns a fixed status with the source identity. The reviewer records a quiet `no_supporting_excerpt` hold without another model call.
+
+### Preview and run the review
+
+On the reviewer, use these options **instead of** `--evidence-peer`. Match the builder's task, commit, proposed file and checks.
+
+```sh
+node execute.mjs plan --role reviewer --task TASK_ID --project "PROJECT_DIR" --base FULL_SHA --path config.json --provider claude --syntax json --expires-at UTC_DEADLINE --share-file --evidence-source docs/api.md --evidence-capability api --max-turns 3
+```
+
+For a JSON plan use `"investigation":{"path":"docs/api.md","capability":"api"}`. Check the reference digest and up to three expert IDs in `investigation.peers`, ordered by worker ID. Confirm each listener is running for this specific task, reviewer, commit and path. A matching profile alone cannot confirm the listener configuration. [Authorize this exact plan](#check-the-plan-before-running) and [run the builder and reviewer](#run-both-workers).
+
+- **Before sending**, Dead Drop checks the approved list again. If the first expert lost eligibility, the next eligible expert can receive the question. Newly discovered workers cannot join the approved list. If none are eligible at the start of review, `no_trusted_expert` waits without calling a model.
+- **After selection**, retries stay with that worker. A silent peer never triggers a second request. One question is allowed across all rounds and the deadline stays fixed. Advertised availability cannot guarantee that the peer is online.
+- **On reply**, Dead Drop checks the exact linked answer, pinned file, digest, line range and quoted text. A mismatch stops review before the answer reaches the model. A valid quote supplies evidence only. An approved proposal still needs a separate decision to apply it.
+
+When an expert has answered, it can go offline. The reviewer still checks permissions, the exact exchange and the approved source. Stop unused expert listeners with `node wake.mjs stop`. Check `node wake.mjs status` and retire the dedicated configuration with `node wake.mjs retire` when finished. No dashboard is needed.
 
 ## Local builder alerts
 

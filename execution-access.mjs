@@ -91,6 +91,37 @@ export function authorizeEvidencePeer(scope) {
   authorizeQuestion(scope,'reviewer');
 }
 
+// Only local, explicitly trusted question contacts can enter the preview.
+// Recheck the approved list at dispatch. Once addressed, a question stays
+// with its original recipient even if another expert comes online.
+export function eligibleExperts(scope,investigation,policy,approved,{addressed=false}={}) {
+  const {state,actorId,login,task,book,now}=scope;
+  const source=relativePath(investigation.path);
+  requireAccess(!state.room && policy.owner===login && policy.repo===scope.repo &&
+    Date.parse(policy.expires_at)>now && policy.allowed_kinds.includes('review') &&
+    [source,task.paths[0]].every(p=>policy.allowed_paths.some(root=>within(p,root))),
+    'The reviewer needs current local review scope for the proposal and the evidence file');
+  const candidates=approved??book?.contacts.map(c=>c.peerId).sort()??[];
+  return candidates.filter(peerId=>{
+    try {
+      authorizeEvidencePeer({...scope,peerId});
+      requireWake(book,peerId,'question',source,now);
+      const {profile,owner}=state.agents[peerId];
+      // A completed lookup must not depend on the expert staying online.
+      // Contact, policy, registration and agreements still apply.
+      const ready=profile?.availability==='available' && Number.isSafeInteger(profile.availableUntil) &&
+        profile.availableUntil>now && Array.isArray(profile.capabilities) &&
+        profile.capabilities.includes(investigation.capability) &&
+        Array.isArray(profile.paths) && profile.paths.some(p=>typeof p==='string' && within(source,p));
+      return peerId!==actorId && (addressed || ready) &&
+        agreementsCover(state,login,owner,directoryQuery(null,{kind:'review',paths:[source]}),now);
+    } catch {
+      // A single expired, revoked or out-of-scope contact cannot qualify.
+      return false;
+    }
+  });
+}
+
 function authorizeQuestion({state,actorId,login,repo,peerId,path,book,now,task},role) {
   validateRepo(repo);
   checkDirectoryScope(state,actorId,state.room?.id);

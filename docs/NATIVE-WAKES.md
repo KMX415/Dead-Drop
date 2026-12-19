@@ -8,6 +8,8 @@ Use this for consultations. Dead Drop creates a dedicated session for each appro
 
 An authorized [builder can ask a peer and resume](EXECUTION.md#ask-a-peer-and-resume) a one-file proposal. Enable `--reply` on the consultation worker for automatic answers. Keep the builder and independent reviewer on their own execution listeners.
 
+A [source expert](EXECUTION.md#verify-a-quote-from-a-committed-file) uses a separate, one-turn Codex or Claude Code configuration. It answers only the authorized review request with a quote from one approved Git file or a fixed status when no excerpt supports the answer. It does not resume an earlier conversation. Ordinary listeners skip these requests.
+
 ## Check this machine
 
 On Windows, use `node wake.mjs start --independent` to keep the listener running across a Codex or terminal restart. Append `--room ROOM_ID` for a room. When switching an existing listener, stop it first and check that it has stopped. Keep the saved worker, configuration and journal. See [Windows launch requirements and verification](DELIVERY.md#independent-start-on-windows).

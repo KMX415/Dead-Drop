@@ -91,7 +91,8 @@ function describe(row) {
   const reason=reasonText[row.reason]??row.reason.replaceAll('_',' ');
   const label=row.reason==='provider_requested_decision' && row.role==='reviewer'?'review held without a verdict':reason;
   const deadline=new Date(row.expiresAt).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
-  return [row.name,row.role,label,row.waitingOn && 'reviewer blocked at '+row.waitingOn,
+  const wait=row.waitingOn?'reviewer blocked at '+row.waitingOn:row.reviewerReportedHold && 'reviewer reported a hold';
+  return [row.name,row.role,label,wait,
     'deadline '+deadline,row.remainingTurns!==undefined && row.remainingTurns+' turn'+(row.remainingTurns===1?'':'s')+' left']
     .filter(Boolean).join(' | ');
 }
@@ -103,6 +104,8 @@ export function formatBrief({blockers,pending,stopped}) {
     for(const row of blockers)lines.push(describe(row),'  '+nextSteps[row.next]);
   }
   if(pending.length)lines.push('Pending  /  Last saved state, listener activity unknown',...pending.map(describe));
+  if(pending.some(row=>row.reviewerReportedHold && !row.waitingOn))
+    lines.push('  This reflects the last builder check. The reviewer can inspect the hold privately. Check for a newer verdict before acting.');
   if(pending.some(row=>['turn_prepared','turn_dispatched','result_recorded'].includes(row.reason)))
     lines.push('  Check the original listener and receipts before any retry.');
   if(stopped.length)lines.push('Stopped by operator  '+stopped.map(row=>row.name).join(', '));

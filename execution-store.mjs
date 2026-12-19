@@ -42,6 +42,46 @@ export function runFor(root,c,key) {
   return found[0];
 }
 
+// Existing execution receipts use these literal values. Keep older clients'
+// reports readable when updating the writer.
+export const holdSummary='Operator decision required';
+const runHost='local execution';
+const runLeaseMinutes=5;
+// Only this advisory hint tolerates clock differences between hosts.
+// Lease chronology and all execution deadlines retain their original checks.
+const reviewerClockSkewMs=60_000;
+
+// Read only the exact reviewer's receipt for this authorized submission. Runs
+// live at the mailbox root, even for rooms. This is an advisory self-report,
+// never a verdict. No run contents are projected into a room or a prompt.
+const uuid=value=>typeof value==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+export function reviewerReportedHold(root,reviewerId,subject,submittedAt,now) {
+  if(!Array.isArray(root.workerRuns))return false;
+  const runs=root.workerRuns.filter(r=>r?.agentId===reviewerId);
+  const matches=runs.filter(r=>Array.isArray(r.evidence) && r.evidence[0]===subject);
+  if(matches.length!==1)return false;
+  const [run]=matches;
+  const {id,requestId,host,trigger,provider,leaseMinutes,startedAt,finishedAt,leaseUntil,
+    scheduleId,schedulerRunId,evidence,resultEvidence,summary,status}=run;
+  if(!uuid(id) || !uuid(requestId) || run.finishRequestId!==requestId+'-finish' ||
+      runs.some(r=>r!==run && (r.id===id || r.requestId===requestId)) ||
+      host!==runHost || trigger!=='interactive' || !['codex','claude'].includes(provider) ||
+      scheduleId!==null || schedulerRunId!==null || leaseMinutes!==runLeaseMinutes ||
+      ![submittedAt,startedAt,finishedAt,leaseUntil,now].every(t=>Number.isSafeInteger(t) && t>=0) ||
+      submittedAt>now || submittedAt-startedAt>reviewerClockSkewMs || finishedAt-now>reviewerClockSkewMs ||
+      finishedAt<startedAt ||
+      leaseUntil!==startedAt+leaseMinutes*60000 || finishedAt>=leaseUntil ||
+      run.revision!==2 || status!=='blocked' || run.reportedOutcome!==status ||
+      summary!==holdSummary || evidence.length!==1 ||
+      !Array.isArray(resultEvidence) || resultEvidence.length!==1 ||
+      typeof resultEvidence[0]!=='string' || !/^[a-f0-9]{64}$/.test(resultEvidence[0]))return false;
+  const archived=root.archivedWorkerRuns??[];
+  if(!Array.isArray(archived) || archived.some(r=>r?.agentId===reviewerId &&
+      (r.id===id || r.requestId===requestId)))return false;
+  return run.fingerprint===digest({host,provider,trigger,scheduleId,schedulerRunId,evidence,leaseMinutes}) &&
+    run.finishFingerprint===digest({status,summary,evidence:resultEvidence,expected_revision:1});
+}
+
 export function verifyLease(root,c,pending,now) {
   const run=runFor(root,c,pending.id);
   requireThat(run?.status==='running' && run.leaseUntil>now && run.evidence[0]===pending.subject &&
@@ -72,8 +112,8 @@ export async function reserve(context,pending) {
         paths:[c.path],lease_minutes:5});
       requireThat(result.claimed,'A file claim overlaps the proposed work');
     }
-    return root.beginWorkerRun({agent_id:c.agentId,host:'local execution',provider:c.provider,
-      trigger:'interactive',request_id:pending.id,lease_minutes:5,
+    return root.beginWorkerRun({agent_id:c.agentId,host:runHost,provider:c.provider,
+      trigger:'interactive',request_id:pending.id,lease_minutes:runLeaseMinutes,
       evidence:[pending.subject,pending.consultation,pending.resolution].filter(value=>value!==undefined)});
   });
 }

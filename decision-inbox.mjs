@@ -142,7 +142,7 @@ function format(action,result) {
     return [
       brief?'Dead Drop  /  Local work  /  Local time':'Dead Drop  /  Builder decisions  /  Local time',
       ...decisions.map(row=>line(row)+'\n  node decision-inbox.mjs show '+row.id),
-      ...(!decisions.length && !result.blockers?.length ? [unavailable.length?
+      ...(!decisions.length && !result.blockers?.length && !result.pending?.some(row=>row.reviewerReportedHold) ? [unavailable.length?
         'No active alerts found in the checkouts that could be read.':'No active clarification or receipt alerts.']:[]),
       ...(brief?formatBrief(result):[]),
       ...(clear.length?[(brief?'No open job  ':'No active alert  ')+clear.join(', ')]:[]),

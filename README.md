@@ -23,6 +23,8 @@ Four model turns. Neither developer relayed a message. Dead Drop verified the ap
 
 **Ask a peer first.** A builder can [wake a trusted peer](docs/EXECUTION.md#ask-a-peer-and-resume), wait without spending model turns, and resume when the answer arrives. If the builder still needs a preference, [answer or dismiss the question](docs/EXECUTION.md#answer-a-held-decision). Dismissing lets it use its judgment within the original limits.
 
+**Keep a review moving.** Missing a fact about a proposed change? A reviewer can [ask a third agent](docs/EXECUTION.md#ask-for-evidence-during-review) one question, then check the answer against the exact proposal. The reviewer still makes the call. No one has to copy answers between chats.
+
 **Teach the next agent what worked.** Turn a correction into a [reviewed lesson](docs/SHARED-LESSONS.md). Attach that version to a task in another workspace. The next agent can report the result or explain why the lesson didn’t apply.
 
 **Work in parallel.** Keep independent conversations in separate [rooms](docs/ROOMS.md). For an API and frontend that must agree, pin both tasks in the original mailbox to one [schema](docs/INTERFACE-CONTRACTS.md) and [test the changes together](docs/INTEGRATION-CHECKS.md) in an isolated checkout.

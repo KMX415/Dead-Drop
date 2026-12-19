@@ -7,7 +7,7 @@ import {assertContent,readSource} from './execution-files.mjs';
 import {modelChecks,modelPath,modelTask,fileText} from './execution-model.mjs';
 import {localRecord} from './worker-state.mjs';
 import {contactReader} from './contacts.mjs';
-import {authorizeConsultation} from './execution-access.mjs';
+import {authorizeConsultation,authorizeEvidencePeer} from './execution-access.mjs';
 
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const contentHash = text => createHash('sha256').update(text,'utf8').digest('hex');
@@ -16,10 +16,19 @@ export function exactFields(input,keys) {
   requireThat(input && typeof input==='object' && !Array.isArray(input) &&
     Object.keys(input).length===keys.length && keys.every(key=>Object.hasOwn(input,key)),'Expected exactly '+keys.join(', '));
 }
+function checkPeerId(peerId,saved) {
+  requireThat(typeof peerId==='string' && /^[\w-]+\//.test(peerId) && peerId.toLowerCase()!==saved.agentId.toLowerCase(),
+    'Use a different exact worker ID for questions');
+  const login=peerId.split('/')[0];
+  try { validateWorker({agentId:peerId,login,repo:saved.repo},saved.repo,login); }
+  catch { throw new Error('Use an exact peer worker ID for questions'); }
+}
 export function validateJob(config,saved) {
   const common=['version','role','repo','agentId','roomId','taskId','path','expiresAt'];
   const consulting=config?.role==='builder' && Object.hasOwn(config,'consultation');
   if(consulting)common.push('consultation');
+  const evidence=config?.role==='reviewer' && Object.hasOwn(config,'evidencePeer');
+  if(evidence)common.push('evidencePeer');
   const routing=config?.role==='dispatcher';
   exactFields(config,[...common,...(routing?['maxAttempts','timeoutMinutes']:
     ['project','base','provider','checks','maxTurns','maxRounds','shareFile'])]);
@@ -48,13 +57,13 @@ export function validateJob(config,saved) {
     if(consulting) {
       exactFields(config.consultation,['peerId','maxQuestions']);
       const {peerId,maxQuestions}=config.consultation;
-      requireThat(typeof peerId==='string' && /^[\w-]+\//.test(peerId) && peerId.toLowerCase()!==saved.agentId.toLowerCase(),
-        'Use a different exact worker ID for consultation');
-      const login=peerId.split('/')[0];
-      try { validateWorker({agentId:peerId,login,repo:config.repo},config.repo,login); }
-      catch { throw new Error('Use an exact peer worker ID for consultation'); }
+      checkPeerId(peerId,saved);
       requireThat(maxQuestions===1 || maxQuestions===2,'maxQuestions must be 1 or 2');
       requireThat(config.maxTurns>maxQuestions,'Set --max-turns high enough for the questions and a proposal turn.');
+    }
+    if(evidence) {
+      checkPeerId(config.evidencePeer,saved);
+      requireThat(config.maxTurns>=2,'Set --max-turns to at least 2 for an evidence question and an independent review.');
     }
   }
 }
@@ -95,12 +104,13 @@ export async function inspectPlan(config,{directory,store,env,now}) {
     (cycle.reviewerId===saved.agentId && cycle.phase==='awaiting_review')),'Not a review for this worker');
   const details=modelTask(task);
   const sourceHash=config.role==='dispatcher'?null:contentHash(fileText(await readSource(config)));
-  if(config.consultation) {
+  if(config.consultation || config.evidencePeer) {
     const book=contactReader(config.repo,saved.login,directory)(saved.agentId);
     const at=now();
     requireThat(Date.parse(config.expiresAt)>at,'Execution deadline passed');
-    authorizeConsultation({state,actorId:saved.agentId,login:saved.login,repo:config.repo,
-      peerId:config.consultation.peerId,path:config.path,book,now:at,task});
+    const authorize=config.evidencePeer?authorizeEvidencePeer:authorizeConsultation;
+    authorize({state,actorId:saved.agentId,login:saved.login,repo:config.repo,
+      peerId:config.evidencePeer??config.consultation.peerId,path:config.path,book,now:at,task});
   }
   const taskHash=taskDigest(task);
   const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision]);
@@ -109,7 +119,10 @@ export async function inspectPlan(config,{directory,store,env,now}) {
       assigneeId:task.assigneeId,revision:task.revision},
     notice:config.role==='dispatcher'?'Authorizes trusted routing of this task only.':
       'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'+
-      (config.consultation?' The builder can share model-generated questions with the selected peer in the private mailbox. Linked answers go to the builder’s provider.':'')};
+      (config.consultation?' The builder can share model-generated questions with the selected peer in the private mailbox. Linked answers go to the builder’s provider.':'')+
+      (config.evidencePeer?' The reviewer may spend one turn to ask the selected peer one factual question per job.'+
+        ' The peer may send the model-generated question to its own provider. The private mailbox retains the question and reply.'+
+        ' The linked answer goes to the reviewer’s provider for independent review. It grants no permission or approval.':'')};
 }
 
 export const protocol = 'dd-proposal-v1';

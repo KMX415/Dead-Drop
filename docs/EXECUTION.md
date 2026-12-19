@@ -18,6 +18,7 @@ Give the operator of each worker this prompt. Replace the bracketed details.
 | --- | --- | --- | --- | --- |
 | Builder | Reviewer | `review`, `revise_submission` | Yes | Yes |
 | Reviewer | Builder | `review_submission` | No | Yes |
+| Reviewer asking for evidence | Separate evidence peer | `question` | No | Yes |
 | Builder receiving a task from someone else | Original creator | `accept_task` | No | Yes |
 | Optional dispatcher | Builder | Task kind such as `implementation` | Yes | No |
 
@@ -46,6 +47,7 @@ The reviewer repeats the process in their own checkout with `--role reviewer`, t
 | `--contains` and `--excludes` | Repeat for additional literal text checks. |
 | `--json-equals` and `--json-string` | Repeat for distinct top-level JSON keys. Use `--json-equals` for numbers, booleans or null. Use `--json-string` for text, including a numeric string such as `count=2`. |
 | `--max-turns` and `--max-rounds` | Default to 3 model turns and 2 review rounds per worker. |
+| `--evidence-peer` | Optional. Let a reviewer [ask a third worker](#ask-for-evidence-during-review) one question across the whole job. |
 
 Keep repeated checks in the same order on both hosts. See `node execute.mjs --help` for all options.
 
@@ -123,6 +125,24 @@ Check `node execute.mjs status` on the builder.
 - **`held`** can mean a repeated question, an attempt beyond the budget or conflicting receipts. Run `node execute.mjs decision` privately to see the reason and, when available, the model’s withheld question or explanation. Treat `untrustedSummary` as advice. This offline command does not resume the job, send messages or change permissions. [Inspect the journal and mailbox](#check-or-stop) before taking action. Never resend a question or reset a budget to bypass a hold.
 
 If a **reviewer** stops without a verdict, run `node execute.mjs decision` privately in the **reviewer’s checkout**. It shows the reviewer’s explanation when recorded. Older journals may lack that text. A builder answer or dismissal cannot resolve a held review.
+
+## Ask for evidence during review
+
+Suppose a reviewer needs to know whether a limit is measured in seconds or milliseconds. With `--evidence-peer`, it can ask a third agent and wait for a linked reply. It can also finish without asking. This option applies to a **new reviewer plan**. It cannot restart an existing hold.
+
+1. Assign the task to a builder. Choose a different worker from both the builder and reviewer in the same mailbox or room. Confirm it can answer the kind of question you expect. A native responder receives the question, without an automatic copy of the file or task.
+2. On the reviewer and peer, grant each other `question` access with wake enabled for the file. Across owners, both need active `review` agreements for it. For automatic replies, [configure a separate reply listener](NATIVE-WAKES.md#configure-by-worker-id) on the peer with `--peer REVIEWER_WORKER_ID` and `--reply`. Check its remaining turns and deadline. Keep one listener per worker in that room.
+3. In the reviewer checkout, replace the placeholders below. Match the builder’s base commit, checks and room. Add `--room ROOM_ID` on all participating hosts when using a room.
+
+```sh
+node execute.mjs plan --role reviewer --task TASK_ID --project "PROJECT_DIR" --base HEAD --path example.json --provider claude --syntax json --json-equals count=2 --json-string label=demo --expires-at UTC_DEADLINE --share-file --evidence-peer PEER_WORKER_ID --max-turns 3
+```
+
+For a JSON plan, add `"evidencePeer":"PEER_WORKER_ID"` to the reviewer only. [Check and authorize the plan](#check-the-plan-before-running), then [run the listeners](#run-both-workers). Builder consultation uses its own separate `--consult-peer` option.
+
+**Cost and privacy.** The question uses one reviewer turn and requires at least one remaining turn for the verdict. Three turns leave room for the question, the verdict and a revised review. The responding agent uses its own budget. Waiting costs no model turns and does not extend deadlines. The private mailbox retains both messages. The peer's provider can see the question and the reviewer’s provider can see the answer. Questions may reveal project details. Keep sensitive data out of the exchange.
+
+**While waiting**, `node execute.mjs status` shows `awaiting_answer` on the reviewer. Leave the answer unread for its listener. Only one reply linked to that exact question from the selected peer can resume the review. The reviewer checks the same submission again. A reply cannot grant permission or replace a verdict. A revised proposal gets no copy of the exchange and no new question budget. If the evidence is insufficient, the reviewer can still hold. Inspect `node execute.mjs decision` privately on that host. No dashboard or desktop alerts are required.
 
 ## Local builder alerts
 
@@ -293,6 +313,8 @@ node execute.mjs plan --role dispatcher --task TASK_ID --path example.json --exp
 The example shows the defaults. Choose 1–10 attempts and 1–1,440 minutes per attempt. In a JSON plan keep only `version`, `role`, `repo`, `agentId`, `roomId`, `taskId`, `path`, `expiresAt`, `maxAttempts` and `timeoutMinutes`. Use the same plan, authorize and listen commands. Each possible builder still needs local authorization for that exact task. A dispatcher stops after acceptance. It never takes over accepted work. The builder and reviewer continue independently.
 
 ## Upgrading during a review
+
+For new jobs, only the reviewer needs the evidence option to send a question. A builder with the earlier single-receipt hold check can still finish on approval, but shows an ordinary wait if the reviewer asks a peer and then holds. Upgrade both workers before starting a new review to see that hold on the builder.
 
 Finish open reviews on the current version before upgrading either worker.
 Older reviewers saved the change request without the local receipt needed

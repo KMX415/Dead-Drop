@@ -51,35 +51,47 @@ const runLeaseMinutes=5;
 // Lease chronology and all execution deadlines retain their original checks.
 const reviewerClockSkewMs=60_000;
 
-// Read only the exact reviewer's receipt for this authorized submission. Runs
-// live at the mailbox root, even for rooms. This is an advisory self-report,
-// never a verdict. No run contents are projected into a room or a prompt.
 const uuid=value=>typeof value==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
-export function reviewerReportedHold(root,reviewerId,subject,submittedAt,now) {
-  if(!Array.isArray(root.workerRuns))return false;
-  const runs=root.workerRuns.filter(r=>r?.agentId===reviewerId);
-  const matches=runs.filter(r=>Array.isArray(r.evidence) && r.evidence[0]===subject);
-  if(matches.length!==1)return false;
-  const [run]=matches;
+const hashes=(values,count)=>Array.isArray(values) && values.length===count &&
+  [...values].every(value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value));
+function intactReviewRun(run,runs,archived,submittedAt,now) {
   const {id,requestId,host,trigger,provider,leaseMinutes,startedAt,finishedAt,leaseUntil,
     scheduleId,schedulerRunId,evidence,resultEvidence,summary,status}=run;
   if(!uuid(id) || !uuid(requestId) || run.finishRequestId!==requestId+'-finish' ||
       runs.some(r=>r!==run && (r.id===id || r.requestId===requestId)) ||
+      archived.some(r=>r?.agentId===run.agentId && (r.id===id || r.requestId===requestId)) ||
       host!==runHost || trigger!=='interactive' || !['codex','claude'].includes(provider) ||
       scheduleId!==null || schedulerRunId!==null || leaseMinutes!==runLeaseMinutes ||
       ![submittedAt,startedAt,finishedAt,leaseUntil,now].every(t=>Number.isSafeInteger(t) && t>=0) ||
       submittedAt>now || submittedAt-startedAt>reviewerClockSkewMs || finishedAt-now>reviewerClockSkewMs ||
       finishedAt<startedAt ||
       leaseUntil!==startedAt+leaseMinutes*60000 || finishedAt>=leaseUntil ||
-      run.revision!==2 || status!=='blocked' || run.reportedOutcome!==status ||
-      summary!==holdSummary || evidence.length!==1 ||
-      !Array.isArray(resultEvidence) || resultEvidence.length!==1 ||
-      typeof resultEvidence[0]!=='string' || !/^[a-f0-9]{64}$/.test(resultEvidence[0]))return false;
-  const archived=root.archivedWorkerRuns??[];
-  if(!Array.isArray(archived) || archived.some(r=>r?.agentId===reviewerId &&
-      (r.id===id || r.requestId===requestId)))return false;
+      run.revision!==2 || run.reportedOutcome!==status)return false;
   return run.fingerprint===digest({host,provider,trigger,scheduleId,schedulerRunId,evidence,leaseMinutes}) &&
     run.finishFingerprint===digest({status,summary,evidence:resultEvidence,expected_revision:1});
+}
+
+// Runs live at the mailbox root, even for rooms. This hint never reads the
+// question or answer, and it never grants a verdict.
+export function reviewerReportedHold(root,reviewerId,subject,submittedAt,now) {
+  const archived=root.archivedWorkerRuns??[];
+  if(!Array.isArray(root.workerRuns) || !Array.isArray(archived))return false;
+  const runs=root.workerRuns.filter(r=>r?.agentId===reviewerId);
+  const matches=runs.filter(r=>Array.isArray(r.evidence) && r.evidence[0]===subject);
+  if(matches.length!==1 && matches.length!==2)return false;
+  const hold=matches.at(-1);
+  if(hold.status!=='blocked' || hold.summary!==holdSummary ||
+      !hashes(hold.evidence,matches.length) || !hashes(hold.resultEvidence,matches.length) ||
+      !intactReviewRun(hold,runs,archived,submittedAt,now))return false;
+  if(matches.length===1)return true;
+
+  // The only permitted predecessor is the completed question for this
+  // submission. Rebuild the exact exchange binding used by readConsultation.
+  const [ask]=matches;
+  return ask.status==='completed' && ask.summary==='Question sent to approved peer' &&
+    ask.provider===hold.provider && hashes(ask.evidence,1) && hashes(ask.resultEvidence,2) &&
+    intactReviewRun(ask,runs,archived,submittedAt,now) && ask.finishedAt<=hold.startedAt &&
+    hold.evidence[1]===digest([[ask.resultEvidence[1],hold.resultEvidence[1]]]);
 }
 
 export function verifyLease(root,c,pending,now) {

@@ -8,6 +8,7 @@ export const executionUsage = [
   'node execute.mjs plan --role builder|reviewer|dispatcher --task ID --path FILE --expires-at UTC [--room ID]',
   '  Builders and reviewers also need --project DIR --base HEAD|FULL_SHA --provider codex|claude --syntax json|javascript|text --share-file',
   '  Builders may opt in with --consult-peer WORKER_ID [--max-questions 1|2]. Each question uses one turn. Reserve another for the proposal.',
+  '  Reviewers may use --evidence-peer WORKER_ID to ask a third worker one factual question per job. Reserve at least two turns.',
   '  Optional limits --max-turns 3 --max-rounds 2. Text requires at least one assertion.',
   '  Repeat --contains TEXT, --excludes TEXT, --json-equals count=2 or --json-string label=demo.',
   '  Dispatcher limits default to --max-attempts 3 --timeout-minutes 30.',
@@ -39,7 +40,7 @@ function check(ok, message) {
 
 const common = ['role','task','path','expires-at','room'];
 const dispatch = ['max-attempts','timeout-minutes'];
-const model = ['project','base','provider','syntax','max-turns','max-rounds'];
+const model = ['project','base','provider','syntax','max-turns','max-rounds','evidence-peer'];
 const consultation = ['consult-peer','max-questions'];
 const assertions = ['contains','excludes','json-equals','json-string'];
 const options = {
@@ -99,6 +100,10 @@ export function parseExecutionArgs([action,...args]) {
   if (consultation.some(k=>seen.has(k))) {
     check(flags.role==='builder','Only builders may use --consult-peer and --max-questions.');
     check(flags['consult-peer']?.trim(),'Specify --consult-peer with an exact worker ID.');
+  }
+  if (seen.has('evidence-peer')) {
+    check(flags.role==='reviewer','Only reviewers may use --evidence-peer.');
+    check(flags['evidence-peer'].trim(),'Specify --evidence-peer with an exact worker ID.');
   }
   const allowed = routing ? dispatch : [...model,...assertions,...consultation,'share-file'];
   check(Object.keys(flags).every(k=>common.includes(k)||allowed.includes(k)),
@@ -162,6 +167,7 @@ export async function jobFromFlags(flags,saved) {
     if (flags['consult-peer']!==undefined) {
       job.consultation = {peerId:flags['consult-peer'],maxQuestions:number(flags,'max-questions',1,2)};
     }
+    if (flags['evidence-peer']!==undefined) job.evidencePeer=flags['evidence-peer'];
     job.checks = flags.checks;
     check(flags.base==='HEAD' || /^[a-f0-9]{40}$/.test(flags.base),'Use --base HEAD or a full lowercase commit SHA.');
     job.base = flags.base;

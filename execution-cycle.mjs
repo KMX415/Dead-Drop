@@ -4,7 +4,7 @@ import {digest,contentHash,packet,submission,requireThat} from './execution-plan
 import {validateCandidate,readSource} from './execution-files.mjs';
 import {promptFor,requestChange} from './execution-model.mjs';
 import {publish,reserve,verifyLease,runFor,receipt,finish,reviewerReportedHold,holdSummary} from './execution-store.mjs';
-import {askLimit,canAsk,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
+import {askLimit,canAsk,questionScope,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
 import {decisionEvidence,modelResolution,rememberDecision,resumedKey,verifyDecision} from './execution-resolution.mjs';
 
 const subject=({task,cycle})=>digest([task,cycle]);
@@ -69,7 +69,7 @@ async function reconcile(ctx,snapshot,root) {
     const conversation=readConsultation(j,snapshot,ctx.now(),{committed:true});
     verifyDecision(j,root,snapshot,conversation,{committed:true});
   }
-  if(c.consultation)reconcileConsultation(j,snapshot,run,ctx.now());
+  if(questionScope(c))reconcileConsultation(j,snapshot,run,ctx.now());
   if(j.resolution) {
     // Retain the local answer only until this exact turn is reconciled.
     j.decisionUsed=true;
@@ -118,7 +118,7 @@ async function deliver(ctx,snapshot) {
   const builder=c.role==='builder';
   const retry=answer.action==='retry', hold=answer.action==='hold';
   const ask=answer.action==='ask';
-  requireThat(!ask || c.consultation,'Unexpected consultation');
+  requireThat(!ask || questionScope(c),'Unexpected consultation');
   if(!retry && !hold && !ask) {
     const content=builder?answer.content:submission(c,j,task,cycle).content;
     requireThat((await validateCandidate(c,content)).passed,'Candidate did not pass independent checks');
@@ -126,7 +126,7 @@ async function deliver(ctx,snapshot) {
   const guarded=restrict(ctx,snapshot,true);
   const head=await publish(guarded,async({original,root,box})=>{
     const run=verifyLease(original,c,pending,ctx.now());
-    const questionHash=c.consultation ? await stageConsultation(j,ctx.scope(original),box,ctx.now()) : undefined;
+    const exchangeHash=questionScope(c) ? await stageConsultation(j,ctx.scope(original),box,ctx.now()) : undefined;
     if(!retry && !hold && !ask) {
       const request_id=pending.id+'-review';
       const common={agent_id:c.agentId,request_id,summary:answer.summary};
@@ -148,7 +148,7 @@ async function deliver(ctx,snapshot) {
     }
     await finish(root,c,pending,run,hold?'blocked':retry?'failed':'completed',
       hold?holdSummary:retry?'Local checks failed':ask?'Question sent to approved peer':'Review transition recorded',
-      questionHash??decisionEvidence(j,pending));
+      exchangeHash??decisionEvidence(j,pending));
   },{returnHead:true});
   // A branch read may still show the reservation, or a later review.
   // Verify our own write first. The next step reads current state again.
@@ -205,7 +205,8 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   const source=await verifiedSource(ctx);
   if(previous && !(await validateCandidate(c,previous.content)).passed)return save('held','invalid_submission');
   const feedback=snapshot.cycle?.phase==='changes_requested'?snapshot.cycle.history.at(-1).summary:undefined;
-  const input={role:c.role,path:c.path,source,task,previousReview,consultation,candidate:j.retry?.content??previous?.content,
+  const input={role:c.role,path:c.path,source,task,previousReview,candidate:j.retry?.content??previous?.content,
+    ...(c.evidencePeer ? {reviewEvidence:consultation} : {consultation}),
     ...(j.resolution && {operatorDecision:modelResolution(j.decision,j.resolution)}),
     feedback:j.retry?.summary??feedback,checks:c.checks};
   // A new candidate or review may contain rejected data even after a safe plan.
@@ -342,7 +343,7 @@ export async function runCycle(ctx,root,snapshot) {
   else {
     j.pending={stage:'prepared',id:j.resolution?resumedKey(j):randomUUID(),subject:version,proposal:previous?.id,
       ...(j.resolution && {resolution:j.resolution.nonce}),
-      ...(conversation && {consultation:conversation.binding})};
+      ...(conversation?.binding && {consultation:conversation.binding})};
     await persist();
   }
   return modelTurn(ctx,snapshot,previous,previousReview,consultation);

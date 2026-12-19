@@ -83,7 +83,15 @@ function requireWake(book, peer, event, path, now) {
 
 // Question access is independent of the reviewer's delegation grant. A peer can
 // supply advice without acquiring any permission to accept or review the task.
-export function authorizeConsultation({state,actorId,login,repo,peerId,path,book,now,task}) {
+export function authorizeConsultation(scope) {
+  authorizeQuestion(scope,'builder');
+}
+
+export function authorizeEvidencePeer(scope) {
+  authorizeQuestion(scope,'reviewer');
+}
+
+function authorizeQuestion({state,actorId,login,repo,peerId,path,book,now,task},role) {
   validateRepo(repo);
   checkDirectoryScope(state,actorId,state.room?.id);
   requireAccess(!state.room || state.room.status === 'open','Room is closed');
@@ -91,11 +99,18 @@ export function authorizeConsultation({state,actorId,login,repo,peerId,path,book
   const actor = registered(state,actorId,repo);
   const peer = registered(state,peerId,repo);
   requireAccess(actor.owner === login && actorId.toLowerCase() !== peerId.toLowerCase(),
-    'Consultation requires the local builder and a different worker');
+    'Consultation requires the local '+role+' and a different worker');
   const current = state.tasks?.filter(t => t.id === task?.id);
   requireAccess(task?.id && current?.length === 1 && isDeepStrictEqual(current[0],task) &&
     task.paths?.length === 1 && task.paths[0] === relativePath(path) &&
-    (!task.assigneeId || task.assigneeId === actorId),'Check the current task, builder and consultation file');
+    (role === 'reviewer' || !task.assigneeId || task.assigneeId === actorId),
+    'Check the current task, builder and consultation file');
+  if (role === 'reviewer') {
+    requireAccess(task.assigneeId,'Assign a builder before selecting an evidence peer');
+    const builder = registered(state,task.assigneeId,repo);
+    requireAccess(builder.id.toLowerCase() !== peerId.toLowerCase() && builder.id.toLowerCase() !== actorId.toLowerCase(),
+      'Select an evidence peer separate from the builder and reviewer');
+  }
   requireWake(book,peerId,'question',task.paths[0],now);
   requireAccess(agreementsCover(state,actor.owner,peer.owner,directoryQuery(task,{kind:'review'}),now),
     'Bilateral review agreements required for the consultation peer and file');

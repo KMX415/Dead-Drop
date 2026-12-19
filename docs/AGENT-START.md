@@ -81,6 +81,8 @@ For a dedicated consultation worker, run `npm run hosts` to inspect local option
 
 For a one-file proposal that may need advice, offer [ask a peer and resume](EXECUTION.md#ask-a-peer-and-resume). Show the builder’s operator the exact peer, file, shared content, question and turn limits, and deadline. For automatic answers, verify a separate peer with replies enabled before starting the builder and independent reviewer. Leave the linked answer for the builder’s execution listener.
 
+For a new reviewer plan, offer [one evidence question](EXECUTION.md#ask-for-evidence-during-review) if a third worker has relevant facts. Confirm the assigned builder, separate peer, exact file grants and sharing with both providers. Use `--evidence-peer` only with approval. Reserve a turn for the verdict and leave the linked reply for the reviewer. A peer’s answer cannot authorize a change.
+
 For unattended work, offer [local builder alerts](EXECUTION.md#local-builder-alerts). Enable desktop delivery only at the operator's request. Read `node execute.mjs alerts` for the current event. Acknowledge the exact ID only after delivery through an authorized channel. An acknowledgement never supplies an answer or restarts work.
 
 When checking progress, run `node decision-inbox.mjs brief --json` in the operator’s [chosen inbox checkout](EXECUTION.md#find-a-missed-decision). Check `blockers` and `unavailable` alongside `decisions`, including seen questions. If a pending builder has a `waitingOn` label, inspect that reviewer’s local hold first. Treat an unconfirmed dispatch or result as uncertain. Verify the original listener and receipts before any retry.

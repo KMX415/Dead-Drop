@@ -8,8 +8,8 @@ import {validatePolicy,relativePath,within} from './coordination.mjs';
 import {contactReader} from './contacts.mjs';
 import {Mailbox} from './mailbox.mjs';
 import {roomTarget} from './room-tools.mjs';
-import {authorizeExecution,authorizeConsultation} from './execution-access.mjs';
-import {readConsultation} from './execution-consult.mjs';
+import {authorizeExecution,authorizeConsultation,authorizeEvidencePeer} from './execution-access.mjs';
+import {questionScope,readConsultation} from './execution-consult.mjs';
 import {safeNativeText} from './native-selection.mjs';
 import {builderAdvice,fileText,operatorAnswer} from './execution-model.mjs';
 import {wakeDirectory} from './native-config.mjs';
@@ -42,8 +42,10 @@ function validateProgress(j) {
       integer(c.maxTurns,1,20) && integer(c.maxRounds,1,5) &&
       integer(j.turns,0,c.maxTurns) && integer(j.round,0,c.maxRounds)) &&
     (c.consultation===undefined || (c.role==='builder' && integer(c.consultation?.maxQuestions,1,2))) &&
-    (j.questions===undefined || (c.consultation && Array.isArray(j.questions) &&
-      j.questions.length<=c.consultation.maxQuestions && j.questions.length<=j.turns)) &&
+    (c.evidencePeer===undefined || (c.role==='reviewer' && typeof c.evidencePeer==='string' && !!c.evidencePeer &&
+      !j.decisionReceipt && !j.resolution)) &&
+    (j.questions===undefined || (questionScope(c) && Array.isArray(j.questions) &&
+      j.questions.length<=questionScope(c).maxQuestions && j.questions.length<=j.turns)) &&
     (j.reason!=='awaiting_answer' || j.questions?.length && !j.questions.at(-1).answer) &&
     (j.reason!=='decision_recorded' || (j.resolution && j.decisionReceipt && !j.decisionUsed)) &&
     (!j.pending?.resolution || j.resolution?.nonce===j.pending.resolution) &&
@@ -123,13 +125,14 @@ async function checkMonitor(directory,monitorRun) {
 function view(j) {
   return {status:j.status,role:j.config.role,turns:j.turns,maxTurns:j.config.maxTurns,
     round:j.round,maxRounds:j.config.maxRounds,reason:j.reason,sha256:j.approvedHash,
-    ...(j.config.consultation && {questions:j.questions?.length??0,maxQuestions:j.config.consultation.maxQuestions}),
+    ...(questionScope(j.config) && {questions:j.questions?.length??0,maxQuestions:questionScope(j.config).maxQuestions}),
     ...(j.approvedHash && {output:'runtime/execution/'+j.id+'.approved.json'})};
 }
 // Only an explicit local inspection can display a model's decision request.
 // Keep the ordinary status, listener logs and mailbox receipts free of this text.
 function decisionDetails(report,j) {
-  const reviewerHold=j.config.role==='reviewer' && report.status==='held' && report.reason==='provider_requested_decision';
+  const reviewerHold=j.config.role==='reviewer' && report.status==='held' &&
+    ['provider_requested_decision','question_budget','consultation_conflict'].includes(report.reason);
   if(!reviewerHold && (!j.config.consultation || !['held','expired'].includes(report.status)))return report;
   const next=reviewerHold?'The reviewer stopped without a verdict. Inspect the proposal and its acceptance criteria. You cannot resume this review with a builder answer.':
     report.status==='expired'?'Review the deadline and any unanswered question. No further turns are authorized.':
@@ -358,8 +361,10 @@ function executionContext(options,job) {
     const peerId=reviewer?task.assigneeId:j.reviewerId;
     const {reviewerId}=authorizeExecution({state,actorId:c.agentId,login,task,policy:currentPolicy,
       book,now:now(),role:c.role,path:c.path,peerId,consultantId:c.consultation?.peerId});
-    if(c.consultation) {
-      authorizeConsultation({state,actorId:c.agentId,login,repo:c.repo,peerId:c.consultation.peerId,
+    if(questionScope(c)) {
+      if(c.evidencePeer)requireThat(task.assigneeId===j.initialAssignee,'Evidence requires the original builder');
+      const authorize=c.evidencePeer ? authorizeEvidencePeer : authorizeConsultation;
+      authorize({state,actorId:c.agentId,login,repo:c.repo,peerId:questionScope(c).peerId,
         path:c.path,book,now:now(),task});
       const conversation=readConsultation(j,{state,task,cycle},now(),{committed});
       if(j.resolution)verifyDecision(j,rootState,{task,cycle},conversation,{committed});
@@ -459,8 +464,10 @@ async function advance(options,job) {
     requireThat(!j.pending && !j.questions?.length,'Task reassigned during execution');
     return save('waiting','awaiting_assignment');
   }
-  if(c.role==='reviewer' && !snapshot.cycle && ['ready','in_progress'].includes(snapshot.task.status))
+  if(c.role==='reviewer' && !snapshot.cycle && ['ready','in_progress'].includes(snapshot.task.status)) {
+    requireThat(!j.questions?.length && !j.pending && !j.cycleId,'Missing the active review');
     return save('waiting','awaiting_submission');
+  }
   return runCycle(ctx,state,snapshot);
 }
 

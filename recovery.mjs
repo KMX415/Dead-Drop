@@ -4,6 +4,7 @@ import { contractView } from './contracts.mjs';
 import { createHash } from 'node:crypto';
 import { boundedText } from './coordination.mjs';
 import { skillObservations } from './skill-improvement.mjs';
+import { retiredEvidence } from './delivery-status.mjs';
 
 const active = status => ['ready','in_progress','blocked'].includes(status);
 const revision = (value, name, min = 0) => {
@@ -45,6 +46,7 @@ export async function saveCheckpoint({agent_id,task_id,expected_revision,expecte
 
 export async function getRecovery({agent_id}) {
   const {state}=await this.store.read(), actor=this.actor(state,agent_id), tasks=state.tasks??[];
+  const retired=retiredEvidence(state.messages,this.now());
   return {
     decisions:(state.decisions??[]).filter(d=>d.createdBy===agent_id||d.requiredResponders.includes(agent_id)||tasks.some(t=>d.blockedTaskIds.includes(t.id)&&t.assigneeId===agent_id)).map(d=>decisionView(d,state,this.now())),
     integrationChecks:(state.integrationChecks??[]).filter(c=>c.participants.includes(agent_id)).map(c=>integrationView(c,this.now())),
@@ -58,7 +60,7 @@ export async function getRecovery({agent_id}) {
       return {...checkpointView(c),needsRevalidation:!task || task.revision!==c.taskRevision || task.status!==c.taskStatus || task.assigneeId!==agent_id,
         currentTaskRevision:task?.revision??null,currentTaskStatus:task?.status??null};
     }),
-    messages:state.messages.filter(m=>m.from!==agent_id && ['question','handoff','review_request'].includes(m.kind) &&
+    messages:state.messages.filter(m=>m.from!==agent_id && !retired.has(m.id) && ['question','handoff','review_request'].includes(m.kind) &&
       (m.to===agent_id || m.to==='team' || m.to.toLowerCase()===actor.owner.toLowerCase()) && !m.acknowledgedBy.includes(agent_id)),
     pendingTasks:tasks.filter(t=>(t.createdBy===agent_id || t.routing?.requestedBy===agent_id) && t.status==='ready'),
     reviewCycles:(state.reviewCycles??[]).filter(c=>c.builderId===agent_id || c.reviewerId===agent_id),

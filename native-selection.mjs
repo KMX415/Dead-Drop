@@ -100,7 +100,7 @@ export async function selectNativeWork(mailbox, {saved, state, peers, kinds, sin
   const enabled = new Set(kinds.filter(k => nativeKinds.includes(k) && (!messagesOnly || requests.includes(k))));
   const messages = indexed(state.messages);
   const answered = new Set(state.messages.filter(m => m?.from === self && m.replyTo).map(m => m.replyTo));
-  const directed = [...messages.values()].filter(m => m && m.to === self && pinned.has(m.from) &&
+  const directed = [...messages.values()].filter(m => m && m.evidenceClosed === undefined && m.to === self && pinned.has(m.from) &&
     (!Object.hasOwn(m, 'owner') || m.owner === state.agents[m.from].owner) &&
     requests.includes(m.kind) && enabled.has(m.kind) && Array.isArray(m.acknowledgedBy) &&
     positive(m.sequence) && m.sequence > afterSequence && text(m.body) && !answered.has(m.id) && canReply(m, messages));

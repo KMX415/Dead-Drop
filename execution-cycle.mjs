@@ -6,6 +6,7 @@ import {promptFor,requestChange} from './execution-model.mjs';
 import {publish,reserve,verifyLease,runFor,receipt,finish,reviewerReportedHold,holdSummary} from './execution-store.mjs';
 import {askLimit,canAsk,questionScope,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
 import {decisionEvidence,modelResolution,rememberDecision,resumedKey,verifyDecision} from './execution-resolution.mjs';
+import {offerTrail,stageNextOffer} from './evidence-routing.mjs';
 
 const subject=({task,cycle})=>digest([task,cycle]);
 function restrict(ctx,snapshot,lease=false) {
@@ -79,7 +80,14 @@ async function reconcile(ctx,snapshot,root) {
     delete j.decision;
   }
   delete j.pending;
-  if(answer.action==='ask')return save('waiting','awaiting_answer');
+  if(answer.action==='ask') {
+    const waiting=await save('waiting','awaiting_answer');
+    // Recovering a committed question may not change the mailbox head.
+    // Arm the first pickup timer even when the write response was lost.
+    if(!ctx.monitorRun || !j.investigation?.routes)return waiting;
+    const conversation=readConsultation(j,snapshot,ctx.now());
+    return {...waiting,checkAt:conversation.checkAt??ctx.now()+1000};
+  }
   if(answer.action==='hold') {
     if(c.consultation)rememberDecision(j,pending,run);
     else if(c.role==='reviewer')j.decision=answer.summary; // Local explanation only, no resolution receipt.
@@ -288,6 +296,41 @@ async function modelTurn(ctx,snapshot,previous,previousReview,consultation) {
   return deliver(ctx,snapshot);
 }
 
+function recoveryDue({trail,evidenceStatus,nextExpert},now) {
+  if(!trail || trail.expired)return false;
+  if(trail.answer)return evidenceStatus==='unavailable' && nextExpert!==undefined;
+  return !trail.current.evidencePickup && now>=trail.pickupBy;
+}
+
+// Serialise the handoff against a native pickup on the same mailbox head.
+// An intervening pickup wins, even if the reviewer first saw a timeout.
+async function recoverOffer(ctx,snapshot,checked) {
+  const scoped=restrict(ctx,snapshot);
+  let selected;
+  const guarded={...scoped,guard:async state=>{
+    const live=await scoped.guard(state);
+    if(selected?.state===state)requireThat(live.nextExpert===selected.next,'Evidence route changed');
+    return live;
+  }};
+  const head=await publish(guarded,async({original,box})=>{
+    const live=await scoped.guard(original);
+    const at=ctx.now();
+    if(live.trail?.current.id!==checked.trail.current.id || !recoveryDue(live,at))return;
+    selected={state:original,next:live.nextExpert};
+    const {state}=await box.store.read();
+    const question=state.messages.find(m=>m.id===live.trail.current.id);
+    await stageNextOffer(box,offerTrail(state,question,at),at,live.nextExpert);
+  },{returnHead:true});
+  const {state}=await ctx.store.read(head);
+  const updated=await scoped.guard(state);
+  if(updated.trail.expired)return runCycle(ctx,state,ctx.scope(state));
+  const waiting=await ctx.save('waiting','awaiting_answer');
+  if(!ctx.monitorRun)return waiting;
+  const {answer,current,pickupBy}=updated.trail;
+  if(answer || current.id===checked.trail.current.id)return {...waiting,checkAt:ctx.now()+1000};
+  return current.evidencePickup ? waiting : {...waiting,checkAt:pickupBy};
+}
+
 export async function runCycle(ctx,root,snapshot) {
   const {config:c,journal:j,save,persist}=ctx;
   const {task,cycle}=snapshot;
@@ -300,7 +343,8 @@ export async function runCycle(ctx,root,snapshot) {
   if(builder && task.status==='completed' && j.submitted)return complete(ctx,snapshot,true);
   if(cycle && ['cancelled','exhausted'].includes(cycle.phase))return save('held','review_'+cycle.phase);
   if(!['ready','in_progress'].includes(task.status))return save('held','task_unavailable');
-  const {reviewerId,expertId,evidenceStatus}=await ctx.guard(root);
+  const checked=await ctx.guard(root);
+  const {reviewerId,expertId,evidenceStatus}=checked;
   if(!reviewerId)return save('waiting','no_trusted_reviewer');
   if(builder && !j.reviewerId) {
     j.reviewerId=reviewerId;
@@ -341,7 +385,11 @@ export async function runCycle(ctx,root,snapshot) {
   }
   if(j.turns>=c.maxTurns)return save('held','turn_budget');
   const previousReview=priorCorrection(c,j,task,cycle);
-  const conversation=readConsultation(j,snapshot,ctx.now());
+  // Use the exact exchange classified by guard. A clock tick must not turn
+  // a future-dated reply into an unchecked model input.
+  const {conversation}=checked;
+  if(!j.pending && !j.questions?.[0]?.answer && recoveryDue(checked,ctx.now()))
+    return recoverOffer(ctx,snapshot,checked);
   if(conversation?.waiting) {
     const waiting=await save('waiting','awaiting_answer');
     return ctx.monitorRun && conversation.checkAt ? {...waiting,checkAt:conversation.checkAt} : waiting;
@@ -355,12 +403,14 @@ export async function runCycle(ctx,root,snapshot) {
       ...(conversation?.binding && {consultation:conversation.binding})};
     await persist();
   }
-  if(evidenceStatus==='unavailable') {
-    // Publish the ordinary blocked review receipt and acknowledge the
+  if(evidenceStatus==='unavailable' || evidenceStatus==='timed_out') {
+    // Publish the ordinary blocked review receipt and acknowledge any
     // refusal atomically. No provider call or model turn is needed.
     const pending=j.pending;
     await reserve(restrict(ctx,snapshot),pending);
-    pending.answer={action:'hold',limit:'no_supporting_excerpt',summary:'The expert found no supporting excerpt in the approved reference.'};
+    pending.answer=evidenceStatus==='timed_out'
+      ? {action:'hold',limit:'evidence_timeout',summary:'No remaining approved expert picked up the question in time.'}
+      : {action:'hold',limit:'no_supporting_excerpt',summary:'The expert found no supporting excerpt in the approved reference.'};
     pending.answerHash=digest(pending.answer);
     pending.stage='result';
     await persist();

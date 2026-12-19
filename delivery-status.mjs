@@ -24,7 +24,21 @@ function recipientReport(state, id, now) {
 
 const milliseconds = value => typeof value === 'string' ? Date.parse(value) : value;
 
-function messageEntries(state, actor, messageId, staleBefore) {
+// A stopped reviewer may never write a closing record. The shared deadline
+// retires both sides of the exchange without manufacturing acknowledgements.
+export function retiredEvidence(messages, now) {
+  const retired = new Set();
+  for (const m of messages ?? []) {
+    if (m?.evidenceClosed !== undefined || m?.evidenceOffer?.deadline <= now) retired.add(m.id);
+  }
+  if (retired.size) for (const m of messages) {
+    if (m?.kind === 'answer' && retired.has(m.replyTo)) retired.add(m.id);
+  }
+  return retired;
+}
+
+function messageEntries(state, actor, messageId, staleBefore, now) {
+  const retired = retiredEvidence(state.messages, now);
   // Older viewer snapshots can key the worker registry by a local alias.
   const workers = new Map(Object.values(state.agents).map(worker => [worker.id, worker]));
   const answers = new Map();
@@ -47,9 +61,12 @@ function messageEntries(state, actor, messageId, staleBefore) {
     const answer = answers.get(message.id)?.find(reply =>
       participant(reply.from) && reply.to === message.from);
     let status = acknowledged ? 'acknowledged' : 'delivered';
+    if (message.evidenceOffer && message.evidencePickup?.by === message.to) status = 'accepted';
+    if (!acknowledged && retired.has(message.id)) status = 'expired';
+    if (message.evidenceClosed !== undefined) status = 'superseded';
     if (answer) status = 'answered';
     const group = !workers.has(message.to) && !message.to.includes('/');
-    const overdue = !acknowledged && !answer && milliseconds(message.createdAt) <= staleBefore;
+    const overdue = status === 'delivered' && milliseconds(message.createdAt) <= staleBefore;
     entries.push({
       kind: 'message', id: message.id, from: message.from, to: message.to,
       messageKind: message.kind, group, status, acknowledgedCount: acknowledged,
@@ -150,7 +167,7 @@ function taskEntry(state, task, actor, now, staleBefore) {
 export function buildDeliveryIndex(state, now = Date.now()) {
   const staleBefore = now - 30 * 60000;
   const messages = new Map();
-  for (const entry of messageEntries(state, null, undefined, staleBefore)) messages.set(entry.id, entry);
+  for (const entry of messageEntries(state, null, undefined, staleBefore, now)) messages.set(entry.id, entry);
   const tasks = new Map();
   for (const task of state.tasks ?? []) tasks.set(task.id, taskEntry(state, task, null, now, staleBefore));
   return { messages, tasks };
@@ -167,7 +184,7 @@ export function buildDeliveryStatus(state, { agent_id, message_id, task_id, afte
       (message_id && task_id)) throw new Error('Supply at most one message_id or task_id');
   const actor = state.agents[agent_id];
   const staleBefore = now - stale_minutes * 60000;
-  const rows = task_id ? [] : messageEntries(state, actor, message_id, staleBefore);
+  const rows = task_id ? [] : messageEntries(state, actor, message_id, staleBefore, now);
   if (!message_id) {
     for (const task of state.tasks ?? []) {
       if (task_id && task.id !== task_id) continue;

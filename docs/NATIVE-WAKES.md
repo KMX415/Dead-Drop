@@ -10,6 +10,8 @@ An authorized [builder can ask a peer and resume](EXECUTION.md#ask-a-peer-and-re
 
 A [source expert](EXECUTION.md#verify-a-quote-from-a-committed-file) uses a separate, one-turn Codex or Claude Code configuration. It answers only the authorized review request with a quote from one approved Git file or a fixed status when no excerpt supports the answer. It does not resume an earlier conversation. Ordinary listeners skip these requests.
 
+With [backup experts](EXECUTION.md#let-a-backup-expert-pick-up-the-question) enabled on the reviewer, the expert first records pickup in the mailbox and verifies it before calling its provider. A late listener skips a closed request. If the machine stops after pickup, the reviewer will wait for the answer until the job deadline. Inspect the expert’s local status before intervening.
+
 ## Check this machine
 
 On Windows, use `node wake.mjs start --independent` to keep the listener running across a Codex or terminal restart. Append `--room ROOM_ID` for a room. When switching an existing listener, stop it first and check that it has stopped. Keep the saved worker, configuration and journal. See [Windows launch requirements and verification](DELIVERY.md#independent-start-on-windows).

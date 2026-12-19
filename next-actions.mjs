@@ -7,6 +7,7 @@ import { goalReasons } from './goals.mjs';
 import { contractView, contractTaskReasons } from './contracts.mjs';
 import { integrationView } from './integration-checks.mjs';
 import { decisionView } from './decisions.mjs';
+import { retiredEvidence } from './delivery-status.mjs';
 
 const active = task => ['ready','in_progress','blocked'].includes(task.status);
 
@@ -150,8 +151,9 @@ export async function actionSnapshot(mailbox,state,agent_id) {
       emit('verify_completion','Current task revision is approved; verify acceptance evidence before completing',decision.allowed?'actionable':'blocked',decision);
     } else emit('await_review','The designated reviewer owns the next verdict','waiting');
   }
+  const retired=retiredEvidence(state.messages,now);
   for (const message of state.messages) {
-    if (message.from===agent_id || message.acknowledgedBy.includes(agent_id) ||
+    if (message.from===agent_id || retired.has(message.id) || message.acknowledgedBy.includes(agent_id) ||
         !(message.to===agent_id || message.to==='team' || message.to.toLowerCase()===actor.owner.toLowerCase())) continue;
     // Answers and updates can unblock work, but must never generate reply loops.
     add(30,'inspect_message',message.id,['answer','update'].includes(message.kind)?'Consume the result; no automated reply is required':'Inspect the addressed request against user scope before acting',

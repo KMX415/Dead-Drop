@@ -65,13 +65,26 @@ export function validateJob(config,saved) {
       requireThat(config.maxTurns>maxQuestions,'Set --max-turns high enough for the questions and a proposal turn.');
     }
     if(investigating) {
-      exactFields(config.investigation,['path','capability']);
-      const {path,capability}=config.investigation;
+      const keys=['path','capability'];
+      const timed=Object.hasOwn(config.investigation??{},'timeoutMinutes');
+      const fallback=Object.hasOwn(config.investigation??{},'fallbackPath');
+      if(timed)keys.push('timeoutMinutes');
+      if(fallback)keys.push('fallbackPath');
+      exactFields(config.investigation,keys);
+      const {path,capability,timeoutMinutes,fallbackPath}=config.investigation;
       modelPath(path);
       requireThat(!evidence && config.roomId===null && relativePath(path)!==relativePath(config.path),
         'Choose a separate reference file in the original mailbox without an explicit evidence peer');
       requireThat(typeof capability==='string' && /^[a-z0-9][a-z0-9_.-]{0,63}$/.test(capability),
         'Use a lowercase evidence capability name of up to 64 letters, digits, dots, hyphens or underscores');
+      if(timed)requireThat(Number.isInteger(timeoutMinutes) && timeoutMinutes>=1 && timeoutMinutes<=1440,
+        'Evidence timeoutMinutes must be a whole number from 1 to 1440');
+      if(fallback) {
+        requireThat(timed,'A fallback reference requires an evidence pickup timeout');
+        modelPath(fallbackPath);
+        requireThat(![path,config.path].some(p=>relativePath(p)===relativePath(fallbackPath)),
+          'Choose a fallback reference distinct from the proposal and primary reference');
+      }
     }
     if(evidence)checkPeerId(config.evidencePeer,saved);
     if(evidence || investigating) {
@@ -100,6 +113,46 @@ export function taskDigest(t) {
   return digest([t.id,t.createdBy,t.createdAt,t.title,t.description,t.acceptance,t.paths,t.kind,
     t.requiredCapabilities,t.dependsOn,t.chainDepth,t.parentTaskId]);
 }
+
+async function planInvestigation(config,scope,policy) {
+  const {path,capability,timeoutMinutes,fallbackPath}=config.investigation;
+  const primary=eligibleExperts(scope,{path,capability},policy);
+  requireThat(primary.length,'No available trusted expert covers this capability and both file grants');
+  const hashFor=async path=>(await readEvidence({project:config.project,base:config.base,path})).sha256;
+  const sourceHash=await hashFor(path);
+  if(timeoutMinutes===undefined)return {sourceHash,peers:primary.slice(0,3)};
+
+  // Worker IDs are sorted by eligibleExperts. Reserve a distinct worker for
+  // the second file even if the only expert covering it also covers the first.
+  const routes=[];
+  const add=(peerId,path,sourceHash)=>{
+    if(routes.length<3 && !routes.some(r=>r.peerId===peerId))routes.push({peerId,path,sourceHash});
+  };
+  let alternate=[],fallbackHash;
+  if(fallbackPath) {
+    alternate=eligibleExperts(scope,{path:fallbackPath,capability},policy);
+    const first=primary.find(id=>alternate.some(other=>other!==id));
+    requireThat(first,'The fallback reference needs a different trusted, available expert with both file grants');
+    fallbackHash=await hashFor(fallbackPath);
+    add(first,path,sourceHash);
+    add(alternate.find(id=>id!==first),fallbackPath,fallbackHash);
+  }
+  for(const id of primary)add(id,path,sourceHash);
+  for(const id of alternate)add(id,fallbackPath,fallbackHash);
+  return {sourceHash,peers:routes.map(r=>r.peerId),routes};
+}
+
+function investigationNotice({timeoutMinutes}) {
+  const delivery=timeoutMinutes===undefined?
+    ' Approve the listed experts in priority order. The first still eligible may receive one question.'+
+    ' Its provider can read the approved reference file.':
+    ' Approve the expert and file in each route. If an expert does not accept within '+timeoutMinutes+
+    (timeoutMinutes===1?' minute':' minutes')+' or reports no supporting excerpt, the same question may go to the next approved expert.'+
+    ' Each provider can read its approved reference file. The job deadline stays fixed.';
+  return delivery+' The mailbox retains the question, source path, revision, digest and excerpt.'+
+    ' The reviewer checks the quote locally before sharing it with its provider. No automatic approval.';
+}
+
 export async function inspectPlan(config,{directory,store,env,now}) {
   const saved=await localRecord(join(directory,'mailbox-worker.json'));
   requireThat(saved && store.repo===config?.repo && (!env.AGENT_MAILBOX_REPO || env.AGENT_MAILBOX_REPO===store.repo),'Check the saved mailbox and worker');
@@ -128,11 +181,8 @@ export async function inspectPlan(config,{directory,store,env,now}) {
   if(config.investigation) {
     const policy=validatePolicy(await localRecord(join(directory,'autonomy.json')),config.repo,saved.login);
     const book=contactReader(config.repo,saved.login,directory)(saved.agentId);
-    const peers=eligibleExperts({state,task,actorId:saved.agentId,login:saved.login,repo:config.repo,
-      path:config.path,book,now:now()},config.investigation,policy).slice(0,3);
-    requireThat(peers.length,'No available trusted expert covers this capability and both file grants');
-    const source=await readEvidence({project:config.project,base:config.base,path:config.investigation.path});
-    investigation={sourceHash:source.sha256,peers};
+    investigation=await planInvestigation(config,{state,task,actorId:saved.agentId,login:saved.login,repo:config.repo,
+      path:config.path,book,now:now()},policy);
   }
   const taskHash=taskDigest(task);
   const confirm=digest([config,taskHash,sourceHash,task.assigneeId,task.revision,cycle?.revision,
@@ -143,9 +193,7 @@ export async function inspectPlan(config,{directory,store,env,now}) {
     notice:config.role==='dispatcher'?'Authorizes trusted routing of this task only.':
       'The provider receives this file, task and review feedback. The private mailbox retains proposed file content. No source checkout edits or pushes.'+
       (config.consultation?' The builder can share model-generated questions with the selected peer in the private mailbox. Linked answers go to the builder’s provider.':'')+
-      (investigation?' Approve the listed experts in priority order. The first still eligible may receive one question.'+
-        ' Its provider can read the approved reference file. The mailbox retains the question, source path, revision, digest and excerpt.'+
-        ' The reviewer checks the quote locally before sharing it with its provider. No automatic approval.':'')+
+      (investigation?investigationNotice(config.investigation):'')+
       (config.evidencePeer?' The reviewer may spend one turn to ask the selected peer one factual question per job.'+
         ' The peer may send the model-generated question to its own provider. The private mailbox retains the question and reply.'+
         ' The linked answer goes to the reviewer’s provider for independent review. It grants no permission or approval.':'')};

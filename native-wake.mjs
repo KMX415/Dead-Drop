@@ -14,7 +14,7 @@ import { validateNativeConfig } from './native-config.mjs';
 import { selectNativeWork, safeNativeText } from './native-selection.mjs';
 import { hasPendingReply } from './outbox.mjs';
 import { invokeProvider } from './native-provider.mjs';
-import { acceptsMessage, checkEvidence, checkSentEvidence, pinnedEvidence } from './native-evidence.mjs';
+import { acceptsMessage, checkEvidence, checkSentEvidence, pinnedEvidence, reserveEvidence } from './native-evidence.mjs';
 import { evidencePrompt, evidenceResult, evidenceOutcome } from './evidence-source.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -149,14 +149,14 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   const checkContact = (item, state) => {
     if (!allowsWake(currentContacts(), item, state, now())) fail('Contact no longer allows this native wake.');
   };
-  const list = async state => {
+  const list = async (state,pickupId) => {
     if (state.room?.id !== roomId) fail('Unexpected room for native wake.');
     const items = await selectNativeWork(mailbox, {saved, state, peers, kinds, since, messagesOnly,
       afterSequence:config.consultation?.afterSequence});
     const book = currentContacts(), time = now();
     const messages = new Map(state.messages.map(m => [m?.id,m]));
     return items.filter(item => allowsWake(book, item, state, time) &&
-      (item.kind !== 'question' || acceptsMessage(evidence,messages.get(item.id))));
+      (item.kind !== 'question' || acceptsMessage(evidence,messages.get(item.id),time,pickupId)));
   };
   const store = mailbox.store;
   const write = () => writeJSON(file, journal);
@@ -192,6 +192,10 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     const reply = {peer:args.to, kind:'question'};
     const guardReply = async state => {
       if (evidence) {
+        if (turn.evidence?.pickup) {
+          validateWorker(saved, store.repo, await store.verify());
+          if (outstanding(state) || await pendingReply(turn.id)) fail('Reconcile the worker run or CLI reply before delivery.');
+        }
         await verifyAsk(state,turn);
         evidenceOutcome(args.body,await pinnedEvidence(evidence));
         await verifyAsk(state,turn);
@@ -220,7 +224,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
         } else {
           checkContact(reply);
           if (outstanding(state) || await pendingReply(turn.id)) fail('Reconcile the worker run or CLI reply before delivery.');
-          const eligible = await list(state);
+          const eligible = await list(state,turn.evidence?.pickup?.id);
           if (!eligible.some(m => m.key === turn.key && m.peer === args.to && m.id === turn.id)) {
             fail('The question changed or another worker already handled it. Inspect the pending reply.');
           }
@@ -238,7 +242,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
         await store.write(state, sha, {beforeWrite:()=>guardReply(state)});
       },
     }, saved.login, now);
-    const answer = await transaction.send(args);
+    const answer = await transaction.send(args,{evidencePickupId:turn.evidence?.pickup?.id});
     turn.status = 'sent';
     turn.answerId = answer.id;
     delete turn.payload;
@@ -284,9 +288,24 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     const cwd = provider === 'hermes' ? undefined : session?.cwd ?? await mkdtemp(join(tmpdir(), 'dd-wake-' + provider + '-'));
     // Failed read-only checks spend no turns. Persist intent before either an
     // HTTP submission or a CLI launch, even when its result may never arrive.
-    let dispatched = false;
+    let dispatched = false, lostPickup = false;
     const beforeDispatch = async () => {
-      if (provider === 'hermes' || evidence) {
+      if (turn.evidence?.pickupBy) {
+        const verifyPickup = async (latest,attempt) => {
+          validateWorker(saved, store.repo, await store.verify());
+          await guard(item,latest);
+          if (outstanding(latest) || await pendingReply(item.id) ||
+              !(await list(latest,attempt.evidence.pickup?.id)).some(i => i.key === item.key)) {
+            fail('Question or worker changed before evidence pickup.');
+          }
+          await verifyAsk(latest,attempt);
+        };
+        await pinnedEvidence(evidence);
+        if (!await reserveEvidence(store,turn,saved.agentId,now,verifyPickup)) {
+          lostPickup = true;
+          fail('Another worker picked up the question or the reviewer moved on.');
+        }
+      } else if (provider === 'hermes' || evidence) {
         if (evidence) {
           validateWorker(saved, store.repo, await store.verify());
           await pinnedEvidence(evidence);
@@ -298,11 +317,13 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
         if (evidence) await verifyAsk(latest,turn);
       }
       await guard(item, state);
+      if (turn.evidence?.deadline <= now()) fail('Evidence review expired.');
       if (requiresContacts) turn.requiresContacts = true;
       turn.at = now();
       journal.turns.push(turn);
       await write();
       dispatched = true;
+      if (turn.evidence?.deadline <= now()) fail('Evidence review expired.');
       checkContact(item, state);
     };
     const abort = new AbortController();
@@ -310,14 +331,17 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     const timer = setInterval(async () => {
       if (checking) return;
       checking = true;
-      try { await guard(item, state); } catch { abort.abort(); } finally { checking = false; }
+      try {
+        if (turn.evidence?.deadline <= now()) abort.abort();
+        await guard(item, state);
+      } catch { abort.abort(); } finally { checking = false; }
     }, 500);
     let result;
     try {
       await guard(item, state);
       const request = {provider, cwd, sessionId:session?.id, messageCount:session?.messageCount, acknowledgeCursorAccess: config.acknowledgeCursorAccess,
         prompt:prompt ?? nativePrompt(item, allowReply, exchanges), signal:abort.signal,
-        timeoutMs:Math.min(timeoutSeconds*1000, deadline-now())};
+        timeoutMs:Math.min(timeoutSeconds*1000, Math.min(deadline,turn.evidence?.deadline ?? deadline)-now())};
       if (invoke) await beforeDispatch();
       const response = invoke ? await invoke(request) : await invokeProvider({...request, config, env, beforeDispatch, cliDirectory});
       await guard(item, state);
@@ -333,6 +357,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
       if (!evidence) journal.sessions[channel] = provider === 'hermes'
         ? {id:response.sessionId, messageCount:response.messageCount} : {cwd, id:response.sessionId};
     } catch (error) {
+      if (lostPickup) return;
       if (!dispatched) {
         const hint = provider === 'hermes' ? {
           PROVIDER_AUTH:'Check DEAD_DROP_HERMES_KEY and the dedicated gateway key.',

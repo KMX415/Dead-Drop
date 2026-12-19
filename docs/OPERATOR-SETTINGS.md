@@ -8,7 +8,7 @@ Run `npm run settings` in a worker checkout. The offline summary shows what this
 | `node settings.mjs --json` | Give an agent the full local report, including proposal turns and rounds |
 | `node settings.mjs presets` | Compare polling intervals, task limits and new wake budgets |
 | `node execute.mjs alerts` | Inspect a local builder alert and its delivery state offline |
-| `npm run decisions` | [Find questions, blockers and pending work](EXECUTION.md#find-a-missed-decision) across the local checkouts you select |
+| `npm run decisions` | [Check questions and stalled reviews](EXECUTION.md#find-a-missed-decision) across selected local workers, including reviewer holds observed during the last builder check |
 | `node decision-inbox.mjs brief --json` | Give an agent the same read-only report, with UTC deadlines and no private question text |
 | `node decision-inbox.mjs add NAME CHECKOUT` | Include another trusted local worker in this inbox. Use `remove NAME` to forget it. |
 | `node execute.mjs alerts --open` | Reopen the decision on Windows. **Dismiss** lets the builder decide within its limits. **Later** leaves it paused. |

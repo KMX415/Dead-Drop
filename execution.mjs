@@ -64,6 +64,7 @@ async function active(directory) {
   return {file,journal,stop:join(folder,pointer.id+'.stop')};
 }
 const binding = j=>digest([j.id,j.config,j.login,j.taskHash,j.sourceHash,j.confirm,j.initialRevision,j.initialAssignee]);
+const reviewWaitKey = j=>digest([binding(j),j.reviewerId,j.cycleId,j.round,j.submitted]);
 
 // Only expose the current actionable hold. The event key changes with the
 // authorized plan and the receipt, never with a read or listener restart.
@@ -182,6 +183,8 @@ export async function executionObservation(directory,at) {
   const {role,status,reason,turns,maxTurns}=await reportAt(job,at);
   const row={role,status,reason,expiresAt:c.expiresAt,
     ...(role!=='dispatcher' && {provider:c.provider,remainingTurns:maxTurns-turns})};
+  if(role==='builder' && status==='waiting' && reason==='awaiting_verdict' && !j.pending &&
+      j.reportedReviewHold && j.reportedReviewHold===reviewWaitKey(j))row.reviewerReportedHold=true;
   // The saved reason may date from before a provider turn. A pending
   // result can also mean the publish succeeded but its receipt was lost.
   if(j.pending!==undefined) {
@@ -321,9 +324,11 @@ function executionContext(options,job) {
   const policy=async()=>validatePolicy(await localRecord(join(directory,'autonomy.json')),c.repo,login);
   const contacts=contactReader(c.repo,login,directory);
   const persist=()=>writeJSON(file,j);
-  const save=async(status,reason)=>{
+  const save=async(status,reason,reportedHold=false)=>{
     j.status=status;
     j.reason=reason;
+    if(reportedHold && reason==='awaiting_verdict')j.reportedReviewHold=reviewWaitKey(j);
+    else delete j.reportedReviewHold;
     await persist();
     return view(j);
   };

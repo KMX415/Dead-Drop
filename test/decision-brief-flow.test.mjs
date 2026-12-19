@@ -82,6 +82,8 @@ test('a waiting builder is linked only to the blocked reviewer for its own propo
   assert.deepEqual(alone.blockers.map(row=>row.name),['unrelated']);
   assert.equal(alone.pending.length,1);
   assert.equal(alone.pending[0].waitingOn,undefined);
+  assert.equal(alone.pending[0].reviewerReportedHold,true);
+  assert.match(await home.run(),/reviewer reported a hold/);
   await home.link('design',home.b);
   const {decisions,blockers,pending,clear}=await brief(t,home,other);
   assert.deepEqual(decisions,[]);
@@ -97,6 +99,7 @@ test('a waiting builder is linked only to the blocked reviewer for its own propo
   assert.equal((await manageExecution(['alerts'],home.b.options)).event,undefined);
   const text=await home.run();
   assert.match(text,/reviewer blocked at design/);
+  assert.doesNotMatch(text,/reviewer reported a hold/);
   assert.match(text,/review held without a verdict/);
   assert.doesNotMatch(text,/No active|No open job|Orchid/);
   assert.deepEqual(JSON.parse(await home.run('--json')),JSON.parse(await home.run('list','--json')));

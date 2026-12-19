@@ -173,13 +173,19 @@ The report groups work by what needs attention. Deadlines appear in local time, 
 - **Pending** shows the last recorded step. A peer may still owe a reply. If a turn was dispatched or a result was saved, check the listener and original receipts before retrying. A saved state cannot establish whether a listener is currently running.
 - **Stopped by operator** identifies intentional stops. **No open job** covers workers with no active plan or a completed job. **Could not check** means a worker may be missing, changed or unreadable. Check the original checkout before replacing a link.
 
-For example, a builder waiting for a verdict may show **reviewer blocked at design**. In the trusted `design` checkout, run `node execute.mjs decision` privately to inspect the reason when available. The report can connect two local checkouts only when the recorded workers, mailbox, room, task, source, checks and review round match. Later rounds also require the same review cycle. A reviewer authorized before assignment may have no recorded builder. A missing link tells you nothing about a remote peer.
+**When a review stalls**
+
+- **Reviewer blocked at design** points to a linked local checkout. Run `node execute.mjs decision` privately in that checkout to inspect the reason when available. The workers, mailbox, room, task, source, checks and review round must match. Later rounds must also share a review cycle. A reviewer authorized before assignment may have no recorded builder.
+- **Reviewer reported a hold** can appear even if the reviewer works on another machine. During its normal authorized check, the builder found one matching blocked run for this reviewer, proposal and round. The reviewer can inspect the explanation privately. The builder keeps waiting for a verdict. No new message, popup or model turn is needed.
+
+The second signal is a self-report from the last successful check. Running `npm run decisions` only reads the local record. It cannot tell you if a peer is online. A later check clears the signal when the review advances or the receipt no longer matches. Missing, ambiguous or archived receipts and large clock differences can leave an ordinary wait. The one-minute tolerance between machines applies only to this hint. All deadlines and leases still apply.
 
 | What you want | What to run |
 | --- | --- |
 | Read a question and the reason for a suggestion privately | Copy the `node decision-inbox.mjs show ID` line printed under that builder. |
 | Bring back the decision window on Windows | Replace `show` with `open`. A request to an existing window can still require a click on the taskbar. |
-| Let your agent check all linked jobs | Run `node decision-inbox.mjs brief --json`. The report contains `decisions`, `blockers`, `pending`, `stopped`, `clear` and `unavailable`. Deadlines are UTC. A pending builder’s optional `waitingOn` field names a linked blocked reviewer. |
+| Let your agent check all linked jobs | Run `node decision-inbox.mjs brief --json`. The report contains `decisions`, `blockers`, `pending`, `stopped`, `clear` and `unavailable`. Deadlines are UTC. |
+| Interpret a pending builder | `waitingOn` names a linked local reviewer. `reviewerReportedHold: true` means the builder saw a matching receipt. Either field can appear independently. If both appear, inspect the local reviewer first. |
 | Keep an existing alerts-only integration | Use `node decision-inbox.mjs list --json` or `node decision-inbox.mjs --json`. In this older format, `clear` only means no actionable alert. |
 
 Use the 16-character ID from the current list. If a hold changes, refresh the list. This ID cannot confirm an answer or acknowledge the full alert. To continue, [review and confirm the answer](#answer-a-held-decision) or [check the receipt](#recover-a-posted-proposal) in the original checkout.

@@ -3,7 +3,7 @@ import {localRecord,saveNew} from './worker-state.mjs';
 import {digest,contentHash,packet,submission,requireThat} from './execution-plan.mjs';
 import {validateCandidate,readSource} from './execution-files.mjs';
 import {promptFor,requestChange} from './execution-model.mjs';
-import {publish,reserve,verifyLease,runFor,receipt,finish} from './execution-store.mjs';
+import {publish,reserve,verifyLease,runFor,receipt,finish,reviewerReportedHold,holdSummary} from './execution-store.mjs';
 import {askLimit,canAsk,readConsultation,reconcileConsultation,stageConsultation} from './execution-consult.mjs';
 import {decisionEvidence,modelResolution,rememberDecision,resumedKey,verifyDecision} from './execution-resolution.mjs';
 
@@ -147,7 +147,7 @@ async function deliver(ctx,snapshot) {
       }
     }
     await finish(root,c,pending,run,hold?'blocked':retry?'failed':'completed',
-      hold?'Operator decision required':retry?'Local checks failed':ask?'Question sent to approved peer':'Review transition recorded',
+      hold?holdSummary:retry?'Local checks failed':ask?'Question sent to approved peer':'Review transition recorded',
       questionHash??decisionEvidence(j,pending));
   },{returnHead:true});
   // A branch read may still show the reservation, or a later review.
@@ -305,7 +305,20 @@ export async function runCycle(ctx,root,snapshot) {
     return save('progress','accepted');
   }
   if(builder && cycle?.phase==='approved')return complete(ctx,snapshot);
-  if(builder && cycle?.phase==='awaiting_review')return save('waiting','awaiting_verdict');
+  if(builder && cycle?.phase==='awaiting_review') {
+    // A receipt is optional. Never spend a turn or change the review outcome
+    // because one is missing, ambiguous, stale or malformed.
+    const last=Array.isArray(cycle.history) && cycle.history.at(-1);
+    const reported=cycle.id===j.cycleId && cycle.round===j.round && cycle.reviewerId===j.reviewerId &&
+      cycle.builderId===c.agentId && ['submit','resubmit'].includes(last?.action) &&
+      reviewerReportedHold(root,j.reviewerId,subject(snapshot),last.createdAt,ctx.now());
+    let matched=false;
+    if(reported) {
+      try { matched=submission(c,j,task,cycle).id===j.submitted; }
+      catch { /* An unverifiable proposal cannot identify this wait. */ }
+    }
+    return save('waiting','awaiting_verdict',matched);
+  }
   if(!builder && cycle?.phase==='changes_requested')return save('waiting','awaiting_revision');
   if(!builder && cycle?.phase!=='awaiting_review')return save('held','unexpected_review_phase');
   const previous=cycle?submission(c,j,task,cycle):undefined;

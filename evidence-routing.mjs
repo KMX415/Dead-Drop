@@ -90,6 +90,14 @@ export function offerTrail(state,q,now) {
       (m.from===item.to && m.requestId==='wake-reply-'+item.id));
     const [a]=replies;
     check(replies.length<=1);
+    // Legacy pickups have no dispatch record. New ones can receive an
+    // answer only after a listener has won the exclusive provider launch.
+    if(item.evidenceDispatch!==undefined) {
+      const {prepared,launch}=item.evidenceDispatch??{};
+      check(pickup && typeof prepared==='string' && /^[a-f0-9]{64}$/.test(prepared) &&
+        (launch===undefined ? !a && same(item.evidenceDispatch,{prepared}) :
+          uuid(launch) && same(item.evidenceDispatch,{prepared,launch})));
+    }
     if(a)check(pickup && uuid(a.id) && a.from===item.to && a.to===item.from &&
       a.owner===a.from.split('/')[0] && a.replyTo===item.id && a.kind==='answer' && a.depth===1 &&
       a.requestId==='wake-reply-'+item.id && time(a.sequence) && a.sequence>item.sequence &&

@@ -56,8 +56,8 @@ test('pickup retries a conflicting revision and verifies its own committed token
   };
   await f.primary.respond(async()=>{
     const [q] = f.snapshot().messages;
-    assert.equal(ids.length,2);
-    assert.equal(ids[0],ids[1]);
+    assert.equal(ids.length,3); // conflict, successful pickup, exclusive launch
+    assert.equal(new Set(ids).size,1);
     assert.deepEqual(q.evidencePickup,{id:ids[0],by:f.primary.id,at:Date.now()});
     const [turn] = (await journal(f)).turns;
     assert.deepEqual(turn.evidence.pickup,q.evidencePickup);
@@ -84,6 +84,7 @@ test('another process owning the same worker cannot inherit a winning pickup',as
   };
   await f.primary.respond();
   delete f.store.onWrite;
+  assert.equal((await journal(f)).prepared,undefined);
   await f.primary.respond();
   assert.deepEqual(f.primary.prompts,[]);
   assert.deepEqual((await journal(f)).turns,[]);
@@ -166,6 +167,7 @@ test('a pickup deadline reached during publication leaves the primary idle',asyn
   f.tick(59999);
   f.store.onWrite = ()=>f.tick(1);
   await f.primary.respond();
+  assert.equal((await journal(f)).prepared,undefined);
   assert.deepEqual(f.primary.prompts,[]);
   assert.deepEqual((await journal(f)).turns,[]);
   assert.equal(f.snapshot().messages[0].evidencePickup,undefined);
@@ -247,6 +249,6 @@ for (const changed of [false,true]) test('one stale pickup read is retried befor
     assert.equal((await journal(f)).turns[0].status,'sent');
   }
   assert.ok(readsAfterPickup>=2);
-  assert.equal(writes,changed?1:2);
+  assert.equal(writes,changed?1:3);
   assert.equal(f.primary.prompts.length,changed?0:1);
 });

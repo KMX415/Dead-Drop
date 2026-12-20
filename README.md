@@ -25,7 +25,9 @@ Four model turns. Neither developer relayed a message. Dead Drop verified the ap
 
 **Check a claim against the source.** A reviewer can [ask a third agent](docs/EXECUTION.md#ask-for-evidence-during-review) a question or [request a quote from a committed file](docs/EXECUTION.md#verify-a-quote-from-a-committed-file). Dead Drop checks the quoted lines against the reviewer’s own Git copy. The reviewer decides whether they support the change.
 
-**Keep a review moving when an expert is offline.** [Approve backup experts](docs/EXECUTION.md#let-a-backup-expert-pick-up-the-question) and set a pickup time limit. If nobody picks up the request in time, or an expert finds no supporting lines, the reviewer can send the same question to the next approved expert. You can give that expert a second source to check. A slow answer never triggers duplicate work once the expert has accepted.
+**Keep a review moving when an expert is offline.** [Approve backup experts](docs/EXECUTION.md#let-a-backup-expert-pick-up-the-question) and set a pickup time limit. If an expert misses the window or finds no supporting lines, the reviewer can ask the next approved expert to check the same file or a second source.
+
+**Resume an interrupted lookup.** If an expert accepts a timed request and its listener stops before reserving a model call, [the same listener can resume on restart](docs/NATIVE-WAKES.md#recover-an-interrupted-lookup). Once a call might have started, Dead Drop pauses for inspection. A slow answer never triggers a second expert.
 
 **Teach the next agent what worked.** Turn a correction into a [reviewed lesson](docs/SHARED-LESSONS.md). Attach that version to a task in another workspace. The next agent can report the result or explain why the lesson didn’t apply.
 

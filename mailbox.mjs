@@ -35,7 +35,8 @@ export function normalizedPath(value) {
 }
 const overlap = (a,b) => a === b || a.startsWith(b+'/') || b.startsWith(a+'/');
 const recipient = (m, a) => m.to === a.id || m.to.toLowerCase() === a.owner.toLowerCase() || m.to === 'team';
-const reservedOffer = m => m?.evidenceOffer!==undefined || m?.evidencePickup!==undefined || m?.evidenceClosed!==undefined;
+const reservedOffer = m => m?.evidenceOffer!==undefined || m?.evidencePickup!==undefined ||
+  m?.evidenceDispatch!==undefined || m?.evidenceClosed!==undefined;
 
 export class Mailbox {
   createRoom = createRoom;
@@ -194,6 +195,7 @@ export class Mailbox {
       if (reservedKey || reservedOffer(parent) || followup || evidencePickupId!==undefined) {
         if (!parent?.evidenceOffer || parent.evidenceClosed!==undefined || this.now()>=parent.evidenceOffer.deadline ||
             !evidencePickupId || parent.evidencePickup?.id!==evidencePickupId || parent.evidencePickup.by!==a.id ||
+            (parent.evidenceDispatch!==undefined && !parent.evidenceDispatch?.launch) ||
             parent.to!==a.id || parent.from!==to || kind!=='answer' || request_id!=='wake-reply-'+parent.id ||
             state.messages.some(m=>m.replyTo===parent.id)) {
           throw new Error('Reserved evidence question requires its active expert pickup.');

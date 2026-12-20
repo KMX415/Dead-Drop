@@ -10,7 +10,17 @@ An authorized [builder can ask a peer and resume](EXECUTION.md#ask-a-peer-and-re
 
 A [source expert](EXECUTION.md#verify-a-quote-from-a-committed-file) uses a separate, one-turn Codex or Claude Code configuration. It answers only the authorized review request with a quote from one approved Git file or a fixed status when no excerpt supports the answer. It does not resume an earlier conversation. Ordinary listeners skip these requests.
 
-With [backup experts](EXECUTION.md#let-a-backup-expert-pick-up-the-question) enabled on the reviewer, the expert first records pickup in the mailbox and verifies it before calling its provider. A late listener skips a closed request. If the machine stops after pickup, the reviewer will wait for the answer until the job deadline. Inspect the expert’s local status before intervening.
+With [backup experts](EXECUTION.md#let-a-backup-expert-pick-up-the-question) enabled on the reviewer, an expert records pickup before calling its provider. A late listener skips a closed request. Once an expert accepts, the reviewer waits for that expert’s answer until the job deadline.
+
+## Recover an interrupted lookup
+
+For timed evidence questions, run `node wake.mjs status` in the expert’s original checkout. Keep its local journal and authorization intact. If the listener has stopped, run `node wake.mjs start` there. A running listener needs no new message or dashboard action.
+
+- **`pickupPending: true`** means the expert saved its intent locally. It does not prove the mailbox accepted it. The listener checks the current question, review, source, permissions and deadlines again. An unclaimed request still needs an open pickup window. An accepted request can resume after that window if the mailbox matches the saved intent and has no launch reservation.
+- **Launch already reserved or uncertain.** Inspect the original provider and worker journal. Dead Drop refuses another call even if the machine stopped just before the provider started. Older pickups without a matching local record cannot resume automatically. Retiring the authorization archives its journal and ends recovery.
+- **`pending_delivery`** means the answer is already saved. The listener checks the mailbox for the receipt or delivers that same answer without calling the model again.
+
+The mailbox stores an extra launch record so that even two listeners with copies of the same intent cannot both start a model call. Recovery never extends a deadline, moves accepted work to a backup or increases the turn budget.
 
 ## Check this machine
 

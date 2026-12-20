@@ -198,6 +198,8 @@ For a JSON plan, set `"investigation":{"path":"docs/api.md","capability":"api","
 
 Each delivery has its own pickup window within the original deadline. A handoff uses no extra reviewer turn. Each expert that accepts can spend one model turn. The reviewer verifies the answer against the file for that delivery. When no eligible backup remains, `node execute.mjs status` shows `evidence_timeout` for a missed pickup or `no_supporting_excerpt` for a final refusal. The review pauses quietly without a verdict. If the job deadline arrives first, the job expires.
 
+If the expert’s listener exits after pickup, [restart it in the original checkout](NATIVE-WAKES.md#recover-an-interrupted-lookup). A confirmed pickup can resume past the pickup window, subject to the original deadlines and permissions. Each timed pickup adds one mailbox write to reserve the model call. Once that reservation exists, a restart cannot start a second call.
+
 Use [delivery status](DELIVERY.md) to inspect individual attempts. Let the dedicated listeners answer and acknowledge these messages. Closed requests and expired deliveries leave the unread queue but remain in mailbox history.
 
 ## Local builder alerts

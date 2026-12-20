@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual as same } from 'node:util';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp, lstat, rmdir } from 'node:fs/promises';
@@ -14,7 +15,8 @@ import { validateNativeConfig } from './native-config.mjs';
 import { selectNativeWork, safeNativeText } from './native-selection.mjs';
 import { hasPendingReply } from './outbox.mjs';
 import { invokeProvider } from './native-provider.mjs';
-import { acceptsMessage, checkEvidence, checkSentEvidence, pinnedEvidence, reserveEvidence } from './native-evidence.mjs';
+import { acceptsMessage, checkEvidence, checkSentEvidence, pinnedEvidence } from './native-evidence.mjs';
+import { anotherPickup, checkUnlaunched, preparePickup, reserveEvidence, validPreparation } from './evidence-dispatch.mjs';
 import { evidencePrompt, evidenceResult, evidenceOutcome } from './evidence-source.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -36,6 +38,7 @@ export async function readNative(directory, saved, {initialize = false,roomId} =
   const sessions = Object.values(journal?.sessions ?? {});
   const gateway = config.provider === 'hermes';
   if (!journal || journal.binding !== binding || !Array.isArray(journal.turns) ||
+      !validPreparation(journal,config) ||
       (config.evidence && (sessions.length || journal.turns.some(t =>
         !validKey(t?.evidence?.binding) || !validKey(t?.evidence?.question)))) ||
       new Set(sessions.map(s => s?.id)).size !== sessions.length ||
@@ -72,18 +75,27 @@ export function nativeScope(config, env) {
   return tools !== null;
 }
 
+// A prepared lookup is bound to one exact review. Once that review has
+// expired, an otherwise longer-lived wake cannot usefully keep polling.
+function wakeExpiry(config,journal) {
+  const end = journal.prepared?.evidence.deadline;
+  return end < Date.parse(config.expiresAt) ? new Date(end).toISOString() : config.expiresAt;
+}
+
 export function nativeSummary({config, journal}, now = Date.now()) {
+  const expiresAt = wakeExpiry(config,journal);
   const last = journal.turns.at(-1);
   const interrupted = last?.status === 'running';
   const pending = last?.status === 'pending';
   const status = now < Date.parse(config.startsAt) ? 'scheduled'
-    : now >= Date.parse(config.expiresAt) ? 'expired'
+    : now >= Date.parse(expiresAt) ? 'expired'
     : interrupted ? 'in_flight' : pending ? 'pending_delivery'
     : journal.turns.length >= config.maxTurns ? 'exhausted' : 'configured';
   return {status, provider: config.provider, peerCount: config.peers.length, kinds: config.kinds,
     ...(config.evidence && {sourceEvidence:true}),
+    ...(journal.prepared && {pickupPending:true}),
     ...(config.roomId && {roomId:config.roomId,historyPairs:config.historyPairs}),
-    expiresAt: config.expiresAt, reply: config.reply, used: journal.turns.length, maxTurns: config.maxTurns,
+    expiresAt, reply: config.reply, used: journal.turns.length, maxTurns: config.maxTurns,
     ...(last && {last: {kind:last.kind, at:last.at, status:last.status, error:last.error,
       ...((interrupted || pending) && {key:last.key})}})};
 }
@@ -131,7 +143,7 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   const {provider, peers, kinds, maxTurns, timeoutSeconds, evidence} = config;
   const messagesOnly = nativeScope(config, env);
   const since = Date.parse(config.startsAt);
-  const deadline = Date.parse(config.expiresAt);
+  const deadline = Date.parse(wakeExpiry(config,journal));
   const expired = () => now() >= deadline;
   const previous = () => journal.turns.at(-1);
   const finished = () => journal.turns.length >= maxTurns && previous()?.status !== 'pending';
@@ -160,6 +172,14 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   };
   const store = mailbox.store;
   const write = () => writeJSON(file, journal);
+  async function checkIntent() {
+    if (!same(await readJSON(file),journal)) fail('Evidence wake history changed before launch.');
+  }
+  async function discardUnclaimed() {
+    await checkIntent();
+    delete journal.prepared;
+    await write();
+  }
   const outbox = join(root, 'outbox', createHash('sha256').update(saved.repo).digest('hex'));
   // Expired but unfinalized worker runs still require reconciliation.
   const outstanding = state => state.workerRuns?.some(run => run.agentId === saved.agentId && run.status === 'running');
@@ -254,21 +274,41 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
   async function consume(snapshot, signal) {
     await guard();
     if (previous()?.status === 'pending') return deliver(previous());
-    if (!signal || finished()) return;
+    const prepared = journal.prepared;
+    if ((!signal && !prepared) || finished()) return;
     const seen = new Set(journal.turns.map(t => t.key));
-    const item = (await list(snapshot)).find(i => !seen.has(i.key));
-    if (!item) return;
-    if (outstanding(snapshot)) return {event:'waiting_for_worker'};
-    // Recheck after a cached selection before incurring model usage.
+    // A restarted listener can have an unchanged mailbox and no new signal.
+    // Always fetch the current head before deciding what a saved intent owns.
+    const candidate = prepared ?? (await list(snapshot)).find(i => !seen.has(i.key));
+    if (!candidate) return;
+    if (!prepared && outstanding(snapshot)) return {event:'waiting_for_worker'};
     validateWorker(saved, store.repo, await store.verify());
     const {state} = await store.read();
     if (outstanding(state)) return {event:'waiting_for_worker'};
-    if (!(await list(state)).some(i => i.key === item.key)) return;
+    const original = prepared && state.messages.find(m => m.id === prepared.id);
+    if (prepared) {
+      if (!original) fail('The prepared evidence question is missing.');
+      // An apparently unclaimed offer can be a lagging read of our own
+      // successful pickup. Only a closed offer proves we missed the window.
+      if (anotherPickup(original,prepared) ||
+          (original.evidenceClosed && !original.evidencePickup && !original.evidenceDispatch)) return discardUnclaimed();
+      if (original.evidencePickup !== undefined || original.evidenceDispatch !== undefined) checkUnlaunched(original,prepared);
+    }
+    const item = (await list(state,original?.evidencePickup?.id)).find(i => i.id === candidate.id && i.key === candidate.key);
+    if (!item) {
+      if (prepared && now() < prepared.evidence.deadline && !original.evidenceClosed &&
+          (original.evidencePickup || now() < prepared.evidence.pickupBy)) fail('The prepared evidence question or access changed.');
+      return;
+    }
     if (await pendingReply(item.id)) return {event:'waiting_for_outbox'};
 
     const allowReply = config.reply && item.kind === 'question';
     const channel = channelKey(item.peer, item.kind, allowReply);
     const turn = {key:item.key, id:item.id, kind:item.kind, channel, at:now(), status:'running'};
+    if (prepared) {
+      const {pickup,...record} = prepared.evidence;
+      turn.evidence = original.evidencePickup ? {...record,pickup,dispatch:{prepared:prepared.proof}} : record;
+    }
     if (evidence) turn.evidence = await verifyAsk(state,turn);
     const source = evidence && await pinnedEvidence(evidence);
     const prompt = source && evidencePrompt(item.context.body,source);
@@ -299,12 +339,26 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
             fail('Question or worker changed before evidence pickup.');
           }
           await verifyAsk(latest,attempt);
+          await checkIntent();
         };
         await pinnedEvidence(evidence);
-        if (!await reserveEvidence(store,turn,saved.agentId,now,verifyPickup)) {
+        if (!prepared) {
+          const at = now();
+          if (at >= turn.evidence.pickupBy) {
+            lostPickup = true;
+            fail('The pickup window closed.');
+          }
+          await checkIntent();
+          journal.prepared = preparePickup(journal.binding,turn,saved.agentId,at);
+          await write();
+        }
+        const outcome = await reserveEvidence(store,turn,journal.prepared,now,verifyPickup);
+        if (outcome !== 'launched') {
+          if (outcome === 'lost' || (!prepared && outcome === 'expired')) await discardUnclaimed();
           lostPickup = true;
           fail('Another worker picked up the question or the reviewer moved on.');
         }
+        await pinnedEvidence(evidence);
       } else if (provider === 'hermes' || evidence) {
         if (evidence) {
           validateWorker(saved, store.repo, await store.verify());
@@ -318,8 +372,10 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
       }
       await guard(item, state);
       if (turn.evidence?.deadline <= now()) fail('Evidence review expired.');
+      if (journal.prepared) await checkIntent();
       if (requiresContacts) turn.requiresContacts = true;
       turn.at = now();
+      delete journal.prepared;
       journal.turns.push(turn);
       await write();
       dispatched = true;
@@ -359,6 +415,11 @@ export async function openNative(context, {invoke, now = Date.now, cliDirectory}
     } catch (error) {
       if (lostPickup) return;
       if (!dispatched) {
+        if (error.providerHint) throw error;
+        if (journal.prepared) {
+          const providerHint = 'No model request sent by this listener. Check the evidence pickup and access before restarting.';
+          throw Object.assign(new Error(providerHint),{providerHint});
+        }
         const hint = provider === 'hermes' ? {
           PROVIDER_AUTH:'Check DEAD_DROP_HERMES_KEY and the dedicated gateway key.',
           PROVIDER_TOOL:'Check that the dedicated Hermes profile has no enabled tools.',

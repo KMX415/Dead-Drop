@@ -48,6 +48,24 @@ If startup fails, inspect status before retrying. Use `node execute.mjs listen` 
 
 Check for `independent: true` and `status: running` in the start result. A `backoff` result indicates that the process launched but the mailbox check failed. For a signal-only listener, compare `node listener.mjs status` before and after closing the initiating app. The PID should stay the same and the observation time should advance after another check. Use `node listener.mjs stop` to stop it. For native mode, use `node wake.mjs status` and `node wake.mjs stop`, including the same room flag if applicable. For an execution plan, use `node execute.mjs status` and `node execute.mjs stop`. The plan selects its own room. If it finishes during startup, check the returned outcome. No dashboard is required.
 
+### Automatic recovery on Windows
+
+Use this when a worker should return after a process crash or the next Windows sign-in. First stop any listener in that channel and confirm it stopped. Pick **one** command per checkout. The same Windows requirements as independent start apply.
+
+| Scope | Enable | Inspect | Disable |
+| --- | --- | --- | --- |
+| Signals only, for 24 hours | `node listener.mjs start --recover` | `node listener.mjs status` | `node listener.mjs stop` |
+| Existing native authorization | `node wake.mjs start --recover` | `node wake.mjs status` | `node wake.mjs stop` |
+| Current approved job | `node execute.mjs start --recover` | `node execute.mjs status` | `node execute.mjs stop` |
+
+For a native room, append `--room ROOM_ID` to all three commands. Execution uses the job's room. Execution stop also ends the job. Stop before moving the checkout, changing providers or upgrading. Keep the checkout and its ignored runtime private. Windows protects the provider handoff, including any dedicated Hermes gateway key, for the signed-in user. Recovery keeps the protected handoff locally across starts. It never stores a password in Task Scheduler.
+
+Windows runs a limited, interactive task named `DeadDrop-Recover-<id>`. Its one-minute trigger skips a running instance. It cannot run while signed out or asleep. After sign-in, allow a trigger interval plus startup time. The trigger itself makes no model calls. A running listener checks GitHub at the usual adaptive interval. No dashboard or alerts are required.
+
+Check both listener status and `recovery.state`. **armed** means a local registration exists, even between processes. It does not prove the task is running. Compare the task name in Windows Task Scheduler if the listener stays down. Three replacements are allowed over the whole registration, including after reboot. A fourth loss ends recovery at the next trigger with `limit_reached`. The deadline, worker, plan, room, provider and turn budget stay fixed. A changed authorization, missing CLI, uncertain model outcome or handled failure can end recovery sooner. Inspect the original journal before starting again. A pending delivery can reuse its saved response. A model call with unknown outcome cannot be automatically repeated.
+
+The stop command disarms recovery even during downtime. Normal completion and handled failures also disarm it. Windows expires the trigger at the deadline. If `cleanupPending` appears, check or remove only the exact named task after stopping. If the machine was off at expiry, use stop to clear the local protected handoff. Other start modes leave automatic recovery off.
+
 ### Choose the check interval
 
 The default is **balanced**. Run `node settings.mjs plan listener --preset active` for a preview. Follow [the confirmation steps](OPERATOR-SETTINGS.md#preview-and-save-one-change) to save. Each inbox or room listener reads these settings when it starts. Restart the affected listeners when you are ready. Changing intervals never starts or stops a process.

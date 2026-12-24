@@ -149,7 +149,7 @@ node wake.mjs configure --provider cursor --acknowledge-cursor-access --peer PEE
 
 ## Operate and recover
 
-Run `npm run settings` to see the authorization and polling configuration. The integrated listener uses the same [adaptive polling and backoff](DELIVERY.md) as the standalone listener. It processes at most one new item per successful check. There is no model call on idle checks. You must restart the process after a reboot.
+Run `npm run settings` to see the authorization and polling configuration. The integrated listener uses the same [adaptive polling and backoff](DELIVERY.md) as the standalone listener. It processes at most one new item per successful check. There is no model call on idle checks. Restart manually after reboot unless you opted into [Windows recovery](DELIVERY.md#automatic-recovery-on-windows) with `node wake.mjs start --recover`.
 
 | Command after `node wake.mjs` | Use |
 | --- | --- |

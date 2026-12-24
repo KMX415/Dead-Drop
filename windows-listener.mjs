@@ -10,7 +10,7 @@ import {identity, runListener} from './listener.mjs';
 import {workerKey} from './listener-core.mjs';
 import {listenerOwner, listenerStatus, readJSON, writeJSON} from './listener-state.mjs';
 import {wakeDirectory} from './native-config.mjs';
-import {openNative, readNative} from './native-wake.mjs';
+import {nativeSummary, openNative, readNative} from './native-wake.mjs';
 import {validateRoomId} from './rooms.mjs';
 import {normalizeAllowedTools} from './tool-access.mjs';
 import {sealProvider, restoreProvider} from './windows-provider.mjs';
@@ -130,8 +130,12 @@ async function scope(directory,mode,id,env,current,at=Date.now()) {
   const binding = createHash('sha256').update(JSON.stringify([id,execution?'execution':native,roomId,repo,saved.login,saved.agentId,allowed,auth,profile])).digest('hex');
   // Dispatchers coordinate only. Never seal or launch a provider for them.
   const config = plan?.config.role === 'dispatcher' ? undefined : plan?.config ?? grant?.config;
-  return {binding,auth,worker:workerKey(saved),config};
+  const wake = grant && nativeSummary(grant,at);
+  return {binding,auth,worker:workerKey(saved),config,wake,
+    expiresAt:wake?.expiresAt ?? plan?.config.expiresAt};
 }
+
+export {scope as recoveryScope};
 
 export async function launchBinding(directory,native,roomId,id,env=process.env) {
   return (await scope(directory,{native,roomId,execution:false},id,env)).binding;

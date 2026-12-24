@@ -353,6 +353,8 @@ node execute.mjs start --independent
 
 This uses the [one-time Windows launch](DELIVERY.md#independent-start-on-windows). Stay signed in and keep the host awake. It does not restart after sign-out or reboot. Start a new listener for each newly authorized job. Builder and reviewer turns use Codex or Claude Code. The dispatcher uses no model. Cursor and Hermes support [consultations](NATIVE-WAKES.md) separately.
 
+Choose `node execute.mjs start --recover` for [automatic Windows recovery](DELIVERY.md#automatic-recovery-on-windows) after a crash or sign-in. Up to three restarts can resume this exact plan. Held or stopped jobs require attention. Recovery cannot grant new turns or repeat an uncertain provider call.
+
 Choose one consumer for the worker's inbox or room. Stop its signal or consultation listener first. If you use a host schedule, have it call `node execute.mjs once` for one step per check. The older `watch` command checks the whole task every 15 seconds. Neither option needs a dashboard. Do not process the task separately in a general wake.
 
 - **Limits.** Each worker can spend 1–20 model turns and allow 1–5 rounds. Failed local checks consume a turn. Submitting a repair after feedback consumes another round. Time, availability, trust, claims and policy still apply. A model call has at most two minutes and a worker lease lasts five minutes.

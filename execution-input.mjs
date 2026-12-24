@@ -31,6 +31,7 @@ export const executionUsage = [
   'node execute.mjs reconcile   Check a held decision proposal against its shared receipt. Local recovery only.',
   'node execute.mjs listen   Follow just the locally authorized plan until it stops or expires.',
   'node execute.mjs start --independent   Windows only. Continue after the launching app closes.',
+  'node execute.mjs start --recover   Windows only. Resume the same plan after a crash or sign-in, up to three restarts.',
   'Only once, watch, listen and start run work. Proposals share file content with the provider and private mailbox.',
   'Keep secrets out of shell history, checks and shared files. See docs/EXECUTION.md.',
 ].join('\n');
@@ -64,8 +65,8 @@ export function parseExecutionArgs([action,...args]) {
     return {action,alert:{operation:flag.slice(2),value}};
   }
   if (action==='start') {
-    check(args.length===1&&args[0]==='--independent','Use start --independent on Windows.');
-    return {action};
+    check(args.length===1&&['--independent','--recover'].includes(args[0]),'Use start --independent or start --recover on Windows.');
+    return args[0]==='--recover'?{action,recover:true}:{action};
   }
   if (['once','watch','listen','status','decision','reconcile','stop'].includes(action)) {
     check(!args.length,'This command accepts no options.');

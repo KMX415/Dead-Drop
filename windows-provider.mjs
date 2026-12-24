@@ -20,14 +20,14 @@ if ($env:DD_LAUNCH_MODE -eq 'seal') {
 [Console]::Out.Write([Convert]::ToBase64String($outputBytes))
 `;
 
-function transform(id,mode,input) {
+function transform(id,mode,input,timeout=10000) {
   const failure = new Error('Cannot protect or restore the Windows listener launch. Check the signed-in user and PowerShell.');
   if (process.platform !== 'win32' || typeof input !== 'string' || input.length > 16384 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(input)) throw failure;
   return new Promise((resolve,reject)=>{
     const ps = join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
     const child = execFile(ps,['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{
-      windowsHide:true,timeout:10000,maxBuffer:32768,
+      windowsHide:true,timeout,maxBuffer:32768,
       env:{...process.env,DD_LAUNCH_ID:id,DD_LAUNCH_MODE:mode},
     },(err,out)=>err || !/^[A-Za-z0-9+/]+={0,2}$/.test(out) ? reject(failure) : resolve(out));
     child.stdin.on('error',()=>reject(failure));
@@ -50,8 +50,10 @@ export async function sealProvider(config,env,id,binding) {
   return transform(id,'seal',Buffer.from(JSON.stringify(payload)).toString('base64'));
 }
 
-export async function restoreProvider(sealed,env,id,binding) {
-  const raw = await transform(id,'open',sealed);
+export async function restoreProvider(sealed,env,id,binding,{recovery=false}={}) {
+  // During sign-in or CPU contention a cold PowerShell can take longer
+  // than the one-use launch handshake. Only extend local DPAPI startup.
+  const raw = await transform(id,'open',sealed,recovery?45000:10000);
   const payload = JSON.parse(Buffer.from(raw,'base64').toString('utf8'));
   if (payload.binding !== binding) throw new Error('Unexpected Windows provider binding.');
   const {provider,key,path} = payload;

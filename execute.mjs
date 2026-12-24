@@ -45,7 +45,7 @@ async function resolveDecision(api,input,confirm,options) {
 
 export async function manageExecution(argv,{directory=runtimePath,env=process.env,store,now=Date.now,invoke,desktopNotify,sleep=delay,runner,inspect=inspectPlan}={}) {
   if(env.DEAD_DROP_TOOLS!==undefined)throw new Error('Execution configuration is unavailable in restricted tool sessions');
-  const {action,input,flags,confirm,alert}=parseExecutionArgs(argv);
+  const {action,input,flags,confirm,alert,recover}=parseExecutionArgs(argv);
   const saved=await localRecord(join(directory,'mailbox-worker.json'));
   const config=await localRecord(join(directory,'config.json'));
   const repo=env.AGENT_MAILBOX_REPO||config?.repo;
@@ -67,9 +67,15 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
       const {kind,next,delivery,expiresAt}=alerts.event;
       result.alert={kind,next,delivery,expiresAt,status:alerts.status};
     }
-    return {...result,...await executionMonitoring(directory,now())};
+    const {recoveryStatus}=await import('./listener-recovery.mjs');
+    return {...result,...await executionMonitoring(directory,now()),...await recoveryStatus(directory,'execute')};
   }
-  if(action==='stop')return summary(await api.stopExecution(directory));
+  if(action==='stop') {
+    const {cancelRecovery}=await import('./listener-recovery.mjs');
+    const result=await api.stopExecution(directory);
+    await cancelRecovery(directory,'execute');
+    return summary(result);
+  }
   store??=new GitHubStore(repo);
   const options={directory,env,store,now,invoke,desktopNotify};
   if(action==='resolve')return resolveDecision(api,input,confirm,options);
@@ -100,6 +106,10 @@ export async function manageExecution(argv,{directory=runtimePath,env=process.en
   if(action==='start') {
     const target=await api.executionTarget(directory);
     if(!target)throw new ExecutionInputError('Authorize a plan before starting the execution listener.');
+    if(recover) {
+      const {startRecovery}=await import('./listener-recovery.mjs');
+      return startRecovery({execution:true,roomId:target.config.roomId??undefined,executionBinding:target.binding},{directory,env});
+    }
     const {startIndependent}=await import('./windows-listener.mjs');
     const launched=await startIndependent({execution:true,roomId:target.config.roomId??undefined,
       executionBinding:target.binding},{directory,env});

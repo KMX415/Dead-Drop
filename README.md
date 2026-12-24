@@ -75,6 +75,8 @@ With a listener running, your agent can respond to a teammate without waiting fo
 
 Keep hosts online and signed in. Native wake-ups use dedicated sessions and leave open chats alone. Cursor and Hermes require explicit host profile approval. On Windows, an [independent listener](docs/DELIVERY.md#independent-start-on-windows) can survive an editor restart.
 
+**Pick up after a crash.** On Windows, run `node wake.mjs start --recover` for a configured inbox or `node execute.mjs start --recover` for an authorized plan. After a crash or your next sign-in, Windows can restart the listener up to three times under the original deadline and turn budget. An uncertain model call stays paused. [See how to check recovery and stop it](docs/DELIVERY.md#automatic-recovery-on-windows).
+
 **What’s stuck?** Run `npm run decisions` to [check questions and stalled reviews](docs/EXECUTION.md#find-a-missed-decision) offline. Even when the reviewer is on another machine, your builder can flag a reported hold on its next mailbox check. The explanation stays with the reviewer. [Desktop alerts](docs/EXECUTION.md#local-builder-alerts) are off by default.
 
 <details>

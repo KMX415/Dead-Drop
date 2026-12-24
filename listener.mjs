@@ -14,7 +14,7 @@ import { createListener, listenerOptions, workerKey } from './listener-core.mjs'
 import { acquireListener, listenerOwner, listenerStatus, readJSON, writeJSON } from './listener-state.mjs';
 
 const runtime = fileURLToPath(new URL('./runtime/', import.meta.url));
-const usage = 'Usage: node listener.mjs start [--independent] | run | once | status | stop | wait [--after SIGNAL_ID]';
+const usage = 'Usage: node listener.mjs start [--independent | --recover] | run | once | status | stop | wait [--after SIGNAL_ID]';
 const print = data => console.log(JSON.stringify(data));
 
 export async function identity(directory, repo) {
@@ -178,6 +178,10 @@ export async function waitForWork(directory, after, env = process.env) {
 }
 
 async function main([action, ...args]) {
+  if (action === 'start' && args.length === 1 && args[0] === '--recover') {
+    const {startRecovery} = await import('./listener-recovery.mjs');
+    return print(await startRecovery());
+  }
   if (action === 'start' && args.length === 1 && args[0] === '--independent') {
     const {startIndependent} = await import('./windows-listener.mjs');
     return print(await startIndependent());
@@ -188,8 +192,15 @@ async function main([action, ...args]) {
   if (args.length) throw new Error(usage);
   switch (action) {
     case 'start': return print(await start());
-    case 'stop': return print(await requestStop());
-    case 'status': return print(await listenerStatus(runtime));
+    case 'stop': {
+      const {cancelRecovery} = await import('./listener-recovery.mjs');
+      await cancelRecovery(runtime,'channel');
+      return print(await requestStop());
+    }
+    case 'status': {
+      const {recoveryStatus} = await import('./listener-recovery.mjs');
+      return print({...await listenerStatus(runtime),...await recoveryStatus(runtime,'channel')});
+    }
     case 'once': {
       const observation = await runListener({once: true});
       print(observation);

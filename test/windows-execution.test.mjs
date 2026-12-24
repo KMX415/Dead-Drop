@@ -9,6 +9,7 @@ import {wakeDirectory} from '../native-config.mjs';
 import {executionTarget,startExecution,stopExecution} from '../execution.mjs';
 import {inspectPlan} from '../execution-plan.mjs';
 import {startIndependent} from '../windows-listener.mjs';
+import {recover,startRecovery} from '../listener-recovery.mjs';
 import {fixture} from './helpers/execution-fixture.mjs';
 
 // Exercise the launcher's public handshake with a mock broker. No actual
@@ -34,6 +35,36 @@ async function setup(actor) {
   };
   return {directory,mode,env,options,ready,hello,clean};
 }
+
+test('recovery rechecks the original execution plan after a crash and respects stop',async t=>{
+  const {a}=await fixture(t,{auto:false});
+  await a.authorize();
+  const {mode,options,ready,directory,env}=await setup(a);
+  const receipt=join(directory,'listener-recovery.json');
+  const recoveryOptions={...options,seal:async()=>'sealed',restore:async()=>({env,provider:'codex'})};
+  await assert.rejects(startRecovery({...mode,executionBinding:'a'.repeat(64)},recoveryOptions),/approved/);
+  async function arm(){
+    let owner;
+    try {
+      const result=await startRecovery(mode,{...recoveryOptions,task:async op=>{
+        if(op!=='create')return;
+        owner=await ready();
+        await writeJSON(receipt,{...await readJSON(receipt),starts:1,pid:process.pid});
+      }});
+      assert.equal(result.monitoring,true);
+    } finally {await owner?.release();}
+    const row=await readJSON(receipt);
+    await writeJSON(receipt,{...row,pid:undefined});
+    return row.id;
+  }
+  await recover(await arm(),{...recoveryOptions,task:async()=>{},run:async({verify})=>{
+    assert.equal((await verify()).auth,mode.executionBinding);
+  }});
+  const id=await arm();
+  await stopExecution(directory);
+  await assert.rejects(recover(id,{...recoveryOptions,task:async()=>{},run:assert.fail}),/not active/);
+  assert.equal((await readJSON(receipt)).state,'failed');
+});
 
 test('only an active approved job in its exact room can initiate independent execution',async t=>{
   const {a,b}=await fixture(t,{auto:false});

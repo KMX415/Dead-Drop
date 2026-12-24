@@ -35,6 +35,7 @@ const usage = [
   'node wake.mjs check | status | run | once | start | stop | results | skip KEY | retire',
   'node wake.mjs status --rooms   Show all configured room listeners in this checkout.',
   'node wake.mjs start --independent [--room ROOM_ID]   Windows only. Keep running when the launching app exits.',
+  'node wake.mjs start --recover [--room ROOM_ID]   Windows only. Resume after a crash or sign-in, up to three restarts.',
   'Configuration alone does not start a model. Only new questions by default. --reply authorizes linked question answers.',
   'See docs/NATIVE-WAKES.md for provider data sharing, limits, and recovery.',
 ].join('\n');
@@ -165,6 +166,14 @@ async function main([action, ...args]) {
   const roomId = index === -1 ? undefined : validateRoomId(args[index+1]);
   if (index !== -1) args.splice(index,2);
   const directory = wakeDirectory(runtime, roomId);
+  if (action === 'start' && args.length === 1 && args[0] === '--recover') {
+    const {startRecovery} = await import('./listener-recovery.mjs');
+    return print(await startRecovery({native:true,roomId}));
+  }
+  if (['stop','retire'].includes(action) && !args.length) {
+    const {cancelRecovery} = await import('./listener-recovery.mjs');
+    await cancelRecovery(runtime,'wake',roomId);
+  }
   if (['configure','skip','retire'].includes(action)) return print(await manageNative(action,args,{roomId}));
   if (action === 'start' && args.length === 1 && args[0] === '--independent') {
     const {startIndependent} = await import('./windows-listener.mjs');
@@ -177,7 +186,10 @@ async function main([action, ...args]) {
     if (result.check === 'inactive' || result.availability === 'unavailable') process.exitCode = 1;
     return print(result);
   }
-  if (action === 'status') return print(await inspectNative(runtime,process.env,roomId));
+  if (action === 'status') {
+    const {recoveryStatus} = await import('./listener-recovery.mjs');
+    return print({...await inspectNative(runtime,process.env,roomId),...await recoveryStatus(runtime,'wake',roomId)});
+  }
   if (action === 'results') {
     const {journal} = await readNative(directory, await identity(runtime, configuredRepo()), {roomId});
     return print(journal.turns.map(({kind, id, status, at, text, answerId, error}) =>
